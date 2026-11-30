@@ -1,7 +1,7 @@
 // Gaze Clicker overlay — camera, eye tracking, calibration, blink detection, zoom-to-click.
 // Tracking, calibration and double-blink code is the same as the browser version you tuned.
 import { FaceLandmarker, FilesetResolver } from "/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
-import { predictWith, poseOf } from "./gazemodel.js";
+import { predictAny, poseOf } from "./gazemodel.js";
 
 const G = window.gaze;
 const $ = id => document.getElementById(id);
@@ -79,7 +79,7 @@ function fitAsync() {
 }
 let fitTimer = 0;
 function fitSoon(ms = 2500) { clearTimeout(fitTimer); fitTimer = setTimeout(fitAsync, ms); }
-function predict(r) { return (model && predictWith(model, r, epoch)) || [gaze.x, gaze.y]; }
+function predict(r) { return predictAny(model, r, epoch) || [gaze.x, gaze.y]; }
 function trimSamples() {
   const MAX = 6000;
   if (samples.length <= MAX) return;
@@ -239,6 +239,48 @@ const cal = $("cal"), cDot = $("calDot"), msg = $("calMsg"), hint = $("calHint")
 async function say(text, ms) { msg.textContent = text; msg.style.display = "block"; await wait(ms); msg.style.display = "none"; }
 function place(px, py) { cDot.style.left = px * innerWidth + "px"; cDot.style.top = py * innerHeight + "px"; }
 const add = (got, px, py, kind) => samples.push(...got.map(r => ({ r, x: px * innerWidth, y: py * innerHeight, w: 1, ep: epoch, kind })));
+const faceVisible = () => performance.now() - lastFaceAt < 500;
+async function waitForFace() {
+  if (faceVisible()) return;
+  const old = hint.textContent; hint.textContent = "Can’t see your face — look at the screen and stay in view";
+  while (!faceVisible()) await wait(150);
+  hint.textContent = old; await wait(300);
+}
+// show a dot, let the eyes settle, collect frames; redo the dot if the face was lost
+async function collectDot(px, py, settle, dur, kind, cls = "c") {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    cDot.className = cls; place(px, py);
+    await waitForFace(); await wait(settle);
+    if (cls === "c") cDot.classList.add("go");
+    collecting = []; await wait(dur);
+    const got = collecting; collecting = null;
+    if (got.length >= 3) { add(got, px, py, kind); return got; }   // only redo if your face was really lost
+  }
+  return [];
+}
+
+// Before any calibration: big camera preview, wait until it clearly sees your face
+async function ensureFace() {
+  const wrap = $("camWrap");
+  wrap.classList.add("big"); wrap.style.display = "block";
+  msg.textContent = "Checking your camera… Make sure your whole face is in the picture and lit from the front.";
+  msg.classList.add("top"); msg.style.display = "block";
+  const t0 = performance.now(); let good = 0, lastT = performance.now(), restarted = false;
+  while (good < 1500) {
+    await wait(100);
+    const now = performance.now();
+    good = faceVisible() ? good + (now - lastT) : 0; lastT = now;
+    if (!restarted && now - t0 > 6000 && (!video.videoWidth || video.readyState < 2)) {
+      restarted = true; msg.textContent = "The camera isn’t sending a picture — restarting it…";
+      try { stopCamera(); await startCamera(); } catch {}
+    }
+    if (now - t0 > 6000 && !faceVisible()) msg.textContent = "Can’t see your face yet. Sit in front of the screen, face the camera, and turn on a light in front of you.";
+    if (now - t0 > 90000) { wrap.classList.remove("big"); msg.classList.remove("top"); msg.style.display = "none"; return false; }
+  }
+  msg.textContent = "Camera sees you — starting…"; await wait(900);
+  msg.style.display = "none"; msg.classList.remove("top"); wrap.classList.remove("big");
+  return true;
+}
 
 // Eyes: 25 dots reaching the edges, head still
 async function stepEyes(label) {
@@ -247,11 +289,7 @@ async function stepEyes(label) {
   samples = samples.filter(s => s.kind !== "grid");
   const g = [0.03, 0.27, 0.5, 0.73, 0.97], pts = [[.5, .5]];
   g.forEach((y, j) => (j % 2 ? [...g].reverse() : g).forEach(x => pts.push([x, y])));
-  for (const [px, py] of pts) {
-    cDot.className = "c"; place(px, py); await wait(600);
-    cDot.classList.add("go"); collecting = []; await wait(800);
-    add(collecting, px, py, "grid"); collecting = null;
-  }
+  for (const [px, py] of pts) await collectDot(px, py, 600, 800, "grid");
 }
 
 // Head: eyes stay on the dot while a clear instruction tells you how to move
@@ -265,10 +303,8 @@ async function stepHead(label) {
   const spots = [[.5, .5], [.15, .18], [.85, .18], [.85, .82], [.15, .82], [.5, .5]];
   for (let i = 0; i < spots.length; i++) {
     const [px, py] = spots[i];
-    cDot.className = "c head"; place(px, py);
-    hint.textContent = HEAD_MOVES[i]; await wait(700);
-    collecting = []; await wait(3300);
-    add(collecting, px, py, "head"); collecting = null;
+    hint.textContent = HEAD_MOVES[i];
+    await collectDot(px, py, 700, 3300, "head", "c head");
   }
   hint.classList.remove("big"); hint.textContent = "";
 }
@@ -280,14 +316,11 @@ async function stepCheck(label) {
   samples = samples.filter(s => s.kind !== "check");
   const errs = [];
   for (const [px, py] of [[.1, .9], [.9, .1], [.5, .5], [.9, .9], [.1, .1], [.5, .9]]) {
-    cDot.className = "c"; place(px, py); await wait(700);
-    cDot.classList.add("go"); collecting = []; await wait(800);
-    const got = collecting; collecting = null;
+    const got = await collectDot(px, py, 700, 800, "check");
     if (got.length && model) {
       const pred = got.map(predict);
       errs.push(Math.hypot(median(pred.map(p => p[0])) - px * innerWidth, median(pred.map(p => p[1])) - py * innerHeight));
     }
-    add(got, px, py, "check");
   }
   return errs.length ? Math.round(median(errs)) : null;
 }
@@ -299,9 +332,7 @@ async function stepRecentre() {
   cDot.className = "c"; place(.5, .5);
   await say("Quick re-centre — sit how you want to work and look at each dot.", 2200);
   for (const [px, py] of [[.5, .5], [.08, .1], [.92, .1], [.92, .9], [.08, .9], [.5, .1], [.92, .5], [.5, .9], [.08, .5]]) {
-    cDot.className = "c"; place(px, py); await wait(550);
-    cDot.classList.add("go"); collecting = []; await wait(650);
-    add(collecting, px, py, "recentre"); collecting = null;
+    await collectDot(px, py, 550, 650, "recentre");
   }
 }
 
@@ -312,7 +343,7 @@ async function stepBlink(label) {
   const spots = [[.3, .35], [.7, .35], [.5, .5], [.3, .65], [.7, .65]];
   const trials = [];
   for (let i = 0; i < spots.length; i++) {
-    place(...spots[i]); cDot.className = "c"; hint.textContent = "Get ready…"; await wait(1100);
+    place(...spots[i]); cDot.className = "c"; await waitForFace(); hint.textContent = "Get ready…"; await wait(1100);
     cDot.style.setProperty("background", "#16181c");
     hint.textContent = `Double‑blink now (${i + 1} of ${spots.length})`;
     blinkRec = []; await wait(2400);
@@ -360,7 +391,16 @@ async function calibrate(kind = "full") {
   closeZoom(); dot.style.display = "none";
   cal.style.display = "block"; hint.textContent = ""; cDot.className = "c"; place(.5, .5);
   let err = null, nBlinks = null, ok = true;
+  faceInd.style.display = "block";
   try {
+    cDot.style.display = "none";
+    if (!(await ensureFace())) {
+      cal.style.display = "none"; faceInd.style.display = "none"; calibrating = false; cDot.style.display = "";
+      setStatus("Couldn’t see your face through the camera. Check the camera works (and nothing else is using it), then try again.");
+      G.state({ calibrating: false, paused, ready: !!model }); showCam();
+      return;
+    }
+    cDot.style.display = "";
     if (kind === "full") {
       samples = []; corrections = []; epoch = 0; model = null;
       await stepEyes("Step 1 of 4");
@@ -374,13 +414,13 @@ async function calibrate(kind = "full") {
     else if (kind === "check") { err = await stepCheck("Accuracy check"); }
     if (ok && kind !== "blink") await fitAsync();
   } finally {
-    cal.style.display = "none"; hint.textContent = ""; calibrating = false;
+    cal.style.display = "none"; hint.textContent = ""; calibrating = false; faceInd.style.display = "none";
     calPose = null;
   }
   if (!ok || (!model && kind !== "blink")) {
     setStatus("Couldn’t see your eyes clearly. Improve the lighting and try Full calibration again.");
   } else {
-    if (model) dot.style.display = settings.mode === "cursor" ? "none" : "block";
+    if (model) revealDot();
     const parts = [`${CAL_KINDS[kind]} done`];
     if (err !== null) parts.push(`typical error ${err}px (${Math.round(100 * err / Math.hypot(innerWidth, innerHeight))}% of screen)`);
     if (nBlinks !== null) parts.push(nBlinks >= 2 ? `double‑blink learned (${nBlinks}/5)` : "double‑blink not picked up — try Double‑blink again, a bit firmer");
@@ -388,6 +428,14 @@ async function calibrate(kind = "full") {
     saveCal();
   }
   G.state({ calibrating: false, paused, ready: !!model });
+}
+
+// After calibrating: always show the dot (even in cursor mode, briefly) and pulse it so you can find it
+function revealDot() {
+  fx.x = null; fy.x = null;                  // restart smoothing so it jumps straight to where you look
+  dot.style.display = "block";
+  dot.classList.remove("found"); void dot.offsetWidth; dot.classList.add("found");
+  setTimeout(() => { dot.classList.remove("found"); if (settings.mode === "cursor") dot.style.display = "none"; }, 3500);
 }
 
 // ---------- noticing that you (or the camera) moved a lot ----------
@@ -456,7 +504,8 @@ G.on("real-click", p => {
 });
 
 // ---------- main loop ----------
-let lastMove = { x: -1, y: -1 };
+let lastMove = { x: -1, y: -1 }, lastFaceAt = 0;
+const faceInd = $("faceInd");
 function loop() {
   if (!running) return;
   const now = performance.now();
@@ -465,7 +514,7 @@ function loop() {
     const res = landmarker.detectForVideo(video, now);
     if (res.faceLandmarks?.length) {
       const r = measure(res);
-      latest = r;
+      latest = r; lastFaceAt = now;
       onBlinkFrame(r.blink, now);
       watchMovement(r, now);
       if (blinkRec) blinkRec.push([now, r.blink]);
@@ -474,6 +523,7 @@ function loop() {
       if (model && !calibrating) {
         if (!fz) {
           const [px, py] = predict(r);
+          if (!isFinite(px) || !isFinite(py)) { requestAnimationFrame(loop); return; }
           const sx = fx.f(px, now), sy = fy.f(py, now);
           const [cx, cy] = corrAt(sx, sy);
           rawPos = { x: sx, y: sy };
@@ -484,7 +534,7 @@ function loop() {
         const p = fz && hold ? hold : gaze;
         dot.style.left = p.x + "px"; dot.style.top = p.y + "px";
         dot.classList.toggle("frozen", fz);
-        dot.style.display = settings.mode === "cursor" && !zoom ? "none" : "block";
+        if (!dot.classList.contains("found")) dot.style.display = settings.mode === "cursor" && !zoom ? "none" : "block";
         if (settings.mode === "cursor" && !fz && !zoom && now - realMoveAt > 1500 &&
             Math.hypot(p.x - lastMove.x, p.y - lastMove.y) > 2) {
           G.move(p.x, p.y); lastMove = { x: p.x, y: p.y };
@@ -492,6 +542,7 @@ function loop() {
       }
     } else latest = null;
   }
+  if (calibrating) { const ok = now - lastFaceAt < 500; faceInd.className = ok ? "ok" : "bad"; faceInd.textContent = ok ? "Camera sees you" : "Can’t see your face — look at the screen"; }
   requestAnimationFrame(loop);
 }
 
@@ -557,7 +608,7 @@ G.on("screen-changed", () => toast("Screen size changed — press Ctrl+Alt+C to 
     running = true; loop();
     for (let i = 0; i < 50 && !latest; i++) await wait(100);
     if (await loadCal()) {
-      dot.style.display = settings.mode === "cursor" ? "none" : "block"; showCam();
+      revealDot(); showCam();
       G.state({ calibrating: false, paused, ready: true });
       setStatus("Loaded your calibration. Double‑blink to click. Moved the camera? Ctrl+Alt+R re‑centres in 5 seconds.");
     } else {

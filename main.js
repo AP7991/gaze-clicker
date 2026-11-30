@@ -111,9 +111,11 @@ const sendPanel = (ch, data) => { if (panel && !panel.isDestroyed()) panel.webCo
 
 // ---------- control panel window ----------
 function showPanel() {
+  if (lastState.calibrating) { panelWasOpen = true; return; }
   if (panel && !panel.isDestroyed()) { panel.show(); panel.focus(); return; }
+  const wa = screen.getPrimaryDisplay().workArea;
   panel = new BrowserWindow({
-    width: 470, height: 760, resizable: false, maximizable: false, fullscreenable: false, show: false,
+    width: 470, height: Math.min(860, wa.height - 20), resizable: false, maximizable: false, fullscreenable: false, show: false,
     title: "Gaze Clicker", icon: path.join(__dirname, "assets", "icon.png"), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false }
   });
@@ -181,7 +183,14 @@ const loginOpts = () => ({ path: process.execPath, args: [app.getAppPath(), "--h
 ipcMain.handle("get-login", () => app.getLoginItemSettings(loginOpts()).openAtLogin);
 ipcMain.handle("set-login", (_e, on) => { app.setLoginItemSettings({ openAtLogin: !!on, ...loginOpts() }); buildTray(); return app.getLoginItemSettings(loginOpts()).openAtLogin; });
 ipcMain.handle("get-panel-state", () => ({ status: lastStatus, state: lastState }));
-ipcMain.on("state", (_e, st) => { lastState = st; sendPanel("state", st); });
+let panelWasOpen = false;
+ipcMain.on("state", (_e, st) => {
+  const was = lastState.calibrating;
+  lastState = st; sendPanel("state", st);
+  // keep the control panel out of the way while calibrating, bring it back afterwards
+  if (st.calibrating && !was && panel && !panel.isDestroyed() && panel.isVisible()) { panelWasOpen = true; panel.hide(); }
+  if (!st.calibrating && was && panelWasOpen) { panelWasOpen = false; if (panel && !panel.isDestroyed()) panel.showInactive(); }
+});
 ipcMain.handle("load-cal", () => { try { return fs.readFileSync(CAL_FILE(), "utf8"); } catch { return null; } });
 ipcMain.handle("save-cal", (_e, json) => {
   try {

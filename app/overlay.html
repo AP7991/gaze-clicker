@@ -9,6 +9,8 @@
 html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;font:15px/1.4 "Segoe UI",system-ui,sans-serif;color:var(--ink);user-select:none}
 body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing .ripple{visibility:hidden}
 #dot{position:fixed;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px #fff,0 0 0 5px #e5192b55;z-index:20;display:none;left:50%;top:50%;pointer-events:none}
+#dot.found{animation:found 1.1s ease-out 3}
+@keyframes found{0%{box-shadow:0 0 0 2px #fff,0 0 0 5px #e5192b55,0 0 0 0 #e5192b90}100%{box-shadow:0 0 0 2px #fff,0 0 0 5px #e5192b55,0 0 0 60px #e5192b00}}
 #dot.frozen{box-shadow:0 0 0 2px #fff,0 0 0 5px #e5192b55,0 0 0 10px #e5192b30}
 .ripple{position:fixed;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:3px solid var(--red);pointer-events:none;z-index:19;animation:rip .6s ease-out forwards}
 @keyframes rip{to{transform:scale(5);opacity:0}}
@@ -25,6 +27,11 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 #calHint{position:absolute;left:0;right:0;bottom:3%;text-align:center;color:var(--mute);font-size:17px}
 #calHint.big{bottom:7%;font-size:30px;font-weight:600;color:var(--ink)}
 #camWrap{position:fixed;right:16px;bottom:56px;width:240px;z-index:25;display:none}
+#camWrap.big{right:auto;bottom:auto;left:50%;top:56%;width:min(560px,70vw);transform:translate(-50%,-50%);z-index:40}
+#calMsg.top{top:16%;z-index:41}
+#faceInd{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:45;display:none;padding:6px 14px 6px 30px;border-radius:16px;font-size:14px;background:#fff;box-shadow:0 2px 12px #0002}
+#faceInd::before{content:"";position:absolute;left:12px;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:#b9bcc2}
+#faceInd.ok::before{background:#17a34a}#faceInd.bad{color:#b4231f}#faceInd.bad::before{background:#e5192b}
 #cam{display:block;width:100%;border-radius:10px;transform:scaleX(-1);border:2px solid #fff;box-shadow:0 2px 14px #0004}
 #zoom{position:fixed;z-index:22;display:none;border:4px solid var(--red);border-radius:10px;box-shadow:0 10px 50px #0007;overflow:hidden;background:#000}
 #zoom img{display:block;width:100%;height:100%;image-rendering:auto}
@@ -38,6 +45,7 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 <div id="zoom"><img id="zoomImg" alt=""></div>
 <div id="zoomCap">Look at the exact spot · double‑blink to click · look away or Esc to cancel</div>
 <div id="cal"><div class="c" id="calDot"></div><div id="calHint"></div><div id="calMsg"></div></div>
+<div id="faceInd"></div>
 <div id="camWrap"><video id="cam" playsinline muted></video></div>
 <div id="start"></div>
 <script type="module" src="renderer.js"></script>

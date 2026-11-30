@@ -170,6 +170,86 @@ export function predictWith(M, r, ep = M.ep) {
   return [x, y];
 }
 
+
+// ---------- fallback: the learned model from the browser version (proven on your face) ----------
+// Both models are fitted; whichever predicts held-out calibration dots better is used.
+function legacyFeatures(r, off) {
+  const m = r.m, f = [m[8], m[9], m[10]], ax = [m[0], m[1], m[2]], ay = [m[4], m[5], m[6]], t = [m[12], m[13], m[14]];
+  const ex = r.ex - off.ex, ey = r.ey - off.ey;
+  const h = (r.hL + r.hR) / 2, v = (r.vL + r.vR) / 2;
+  const out = [r.rx, r.ry, r.lx, r.ly, r.hL, r.vL, r.hR, r.vR, r.open, ex * ex, ey * ey, ex * ey, h * v, ey * r.open,
+               f[0], f[1], t[0], t[1], t[2]];
+  for (const sx of [1, -1]) for (const sy of [1, -1]) {
+    const a = 2.5 * sx * ex + 0.35 * sx * h, b = 4 * sy * ey - 0.35 * sy * v;
+    const d = [f[0] + a * ax[0] + b * ay[0], f[1] + a * ax[1] + b * ay[1], f[2] + a * ax[2] + b * ay[2]];
+    const s = Math.abs(t[2]) / Math.max(Math.abs(d[2]), 0.2);
+    out.push(s * d[0], s * d[1]);
+  }
+  return out;
+}
+function legacyFitOnce(rows) {
+  const d = rows[0].f.length, N = rows.length;
+  const mu = new Array(d).fill(0), sd = new Array(d).fill(0);
+  for (const s of rows) s.f.forEach((v, i) => mu[i] += v / N);
+  for (const s of rows) s.f.forEach((v, i) => sd[i] += (v - mu[i]) ** 2 / N);
+  for (let i = 0; i < d; i++) sd[i] = Math.sqrt(sd[i]) || 1;
+  const L = lsq(rows.map(s => ({ z: [1, ...s.f.map((v, i) => (v - mu[i]) / sd[i])], x: s.x, y: s.y, w: s.w })), 1.5);
+  return { mu, sd, cx: L.cx, cy: L.cy };
+}
+function legacyPredict(Lg, r) {
+  const f = legacyFeatures(r, Lg.off);
+  const z = [1, ...f.map((v, i) => (v - Lg.mu[i]) / Lg.sd[i])];
+  return [dot(Lg.cx, z), dot(Lg.cy, z)];
+}
+function fitLegacy(S) {
+  if (S.length < 40) return null;
+  const exs = S.map(s => s.r.ex).sort((a, b) => a - b), eys = S.map(s => s.r.ey).sort((a, b) => a - b);
+  const off = { ex: exs[exs.length >> 1], ey: eys[eys.length >> 1] };
+  let rows = S.map(s => ({ f: legacyFeatures(s.r, off), x: s.x, y: s.y, w: s.w }));
+  let M = legacyFitOnce(rows);
+  const err = rows.map(s => { const z = [1, ...s.f.map((v, i) => (v - M.mu[i]) / M.sd[i])]; return Math.hypot(dot(M.cx, z) - s.x, dot(M.cy, z) - s.y); });
+  const med = [...err].sort((a, b) => a - b)[err.length >> 1];
+  const kept = rows.filter((_, i) => err[i] < 2.5 * med + 25);
+  if (kept.length > 40) M = legacyFitOnce(kept);
+  return { ...M, off };
+}
+
+const finite = p => p && isFinite(p[0]) && isFinite(p[1]);
+function heldOutError(predict, test) {
+  const e = test.map(s => { const p = predict(s); return finite(p) ? Math.hypot(p[0] - s.x, p[1] - s.y) : 1e9; }).sort((a, b) => a - b);
+  return e.length ? e[e.length >> 1] : 1e9;
+}
+
+// Fit both, compare on calibration dots they didn't see, keep the better one.
+export function fitBest(samples, prev = null) {
+  const S = samples.filter(s => s.r && s.r.m);
+  if (S.length < 40) return null;
+  const key = s => Math.round(s.x / 30) + "," + Math.round(s.y / 30);
+  const groups = [...new Set(S.map(key))];
+  let choice = "physics", scores = null;
+  if (groups.length >= 10) {
+    const test = new Set(groups.filter((_, i) => i % 5 === 2));
+    const tr = S.filter(s => !test.has(key(s))), te = S.filter(s => test.has(key(s)));
+    const P = fitModel(tr, null), L = fitLegacy(tr);
+    const eP = P ? heldOutError(s => predictWith(P, s.r, s.ep), te) : 1e9;
+    const eL = L ? heldOutError(s => legacyPredict(L, s.r), te) : 1e9;
+    scores = { physics: Math.round(eP), learned: Math.round(eL) };
+    if (eL < eP * 0.9) choice = "learned";        // prefer physics (handles head moves) unless clearly worse
+  }
+  let M = null;
+  if (choice === "physics") M = fitModel(S, prev && prev.kind === "physics" ? prev : null);
+  if (!M) { const L = fitLegacy(S); if (L) M = { kind: "learned", legacy: L, ep: 0, aff: {} }; }
+  else M.kind = "physics";
+  if (M) M.scores = scores;
+  return M;
+}
+
+export function predictAny(M, r, ep) {
+  if (!M) return null;
+  const p = M.kind === "learned" ? legacyPredict(M.legacy, r) : predictWith(M, r, ep);
+  return finite(p) ? p : null;
+}
+
 // head pose summary, used to notice when you (or the camera) moved a lot
 export function poseOf(r) {
   const m = r.m;
