@@ -277,7 +277,14 @@ async function checkForUpdates(manual = false) {
   if (updating) return;
   updating = true;
   try {
-    const r = await net.fetch(RAW + "version.json?t=" + Date.now(), { cache: "no-store" });
+    // Ask GitHub for the newest upload, then read files pinned to it (avoids GitHub's few-minute file cache)
+    let base = RAW;
+    try {
+      const c = await net.fetch(`https://api.github.com/repos/${REPO}/commits/${BRANCH}`,
+        { cache: "no-store", headers: { "Accept": "application/vnd.github+json", "User-Agent": "GazeClicker" } });
+      if (c.ok) { const sha = (await c.json()).sha; if (/^[0-9a-f]{40}$/.test(sha)) base = `https://raw.githubusercontent.com/${REPO}/${sha}/`; }
+    } catch {}
+    const r = await net.fetch(base + "version.json", { cache: "no-store" });
     if (!r.ok) throw new Error("GitHub answered " + r.status);
     const remote = await r.json();
     if (!(remote.version > localVersion())) {
@@ -289,7 +296,7 @@ async function checkForUpdates(manual = false) {
     const files = [...new Set([...(remote.files || []), "version.json"])];
     for (const f of files) {
       if (!/^[\w\-. /]+$/.test(f) || f.includes("..") || path.isAbsolute(f)) throw new Error("bad file name " + f);
-      const res = await net.fetch(RAW + f.split("/").map(encodeURIComponent).join("/") + "?t=" + Date.now(), { cache: "no-store" });
+      const res = await net.fetch(base + f.split("/").map(encodeURIComponent).join("/"), { cache: "no-store" });
       if (!res.ok) throw new Error(`couldn't download ${f}`);
       const out = path.join(tmp, f);
       fs.mkdirSync(path.dirname(out), { recursive: true });
