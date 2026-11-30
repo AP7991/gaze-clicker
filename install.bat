@@ -6,6 +6,22 @@ echo.
 echo  ==== Gaze Clicker setup ====
 echo.
 
+rem --- running from inside the zip? (Windows puts it in a Temp folder) ---
+echo "%~dp0" | findstr /i "\\Temp\\ \\AppData\\Local\\Temp" >nul
+if not errorlevel 1 (
+  echo  It looks like this is running from INSIDE the zip file.
+  echo  Close this window, right-click the zip and choose "Extract All...",
+  echo  then open the extracted folder and double-click install.bat there.
+  echo.
+  pause
+  exit /b 1
+)
+if not exist "%~dp0main.js" (
+  echo  Some files are missing. Extract the whole zip first ^(right-click it ^> Extract All^).
+  pause
+  exit /b 1
+)
+
 where node >nul 2>nul
 if errorlevel 1 (
   echo  Node.js is needed once to set up the app. Installing it now...
@@ -16,11 +32,29 @@ if errorlevel 1 (
   exit /b
 )
 
-echo  [1/3] Downloading the app's parts (about 150 MB, one time)...
+echo  [1/3] Downloading the app's parts (about 150 MB, one time - this can take a few minutes)...
 call npm install --no-fund --no-audit
-if errorlevel 1 (
+
+if not exist "node_modules\electron\dist\electron.exe" (
   echo.
-  echo  Download failed. Check your internet connection and run install.bat again.
+  echo  Retrying the main download...
+  if exist "node_modules\electron\install.js" call node "node_modules\electron\install.js"
+)
+if not exist "node_modules\electron\dist\electron.exe" (
+  echo.
+  echo  Retrying with a fresh download...
+  if exist "node_modules\electron" rmdir /s /q "node_modules\electron"
+  call npm install electron --no-fund --no-audit --save-dev
+)
+if not exist "node_modules\electron\dist\electron.exe" (
+  echo.
+  echo  ============================================================
+  echo   The download didn't finish. Please check:
+  echo    - you're connected to the internet
+  echo    - antivirus / firewall isn't blocking Node.js
+  echo   Then run install.bat again. Take a photo of any red error
+  echo   text above if it keeps happening.
+  echo  ============================================================
   pause
   exit /b 1
 )
