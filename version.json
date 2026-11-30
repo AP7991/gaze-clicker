@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "files": [
     "package.json",
     "package-lock.json",
@@ -13,6 +13,9 @@
     "app/overlay.html",
     "app/renderer.js",
     "assets/icon.png",
-    "assets/icon.ico"
+    "assets/icon.ico",
+    "app/gazemodel.js",
+    "app/fitworker.js",
+    "app/panel.html"
   ]
 }

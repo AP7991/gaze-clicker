@@ -17,6 +17,13 @@ FIRST RUN: CALIBRATION (about 1.5 minutes)
   Step 4  Look at five dots to measure accuracy.
   Your calibration is saved, so next time it starts tracking straight away.
 
+CONTROL PANEL
+  Opens when Gaze Clicker starts. Reopen it any time: click the red dot icon by the clock,
+  double-click the desktop shortcut again, or press Ctrl+Alt+G. Closing it keeps the app running.
+  Recalibrate just the part you need:
+    Quick re-centre (5 s)   after moving the camera, the laptop screen or your seat
+    Eyes / Head movement / Double-blink / Accuracy check / Full calibration
+
 USING IT
   Double-blink       Zoom-to-click: a magnified view of where you're looking opens.
                      Look at the exact spot and double-blink again to click it.
@@ -28,7 +35,9 @@ USING IT
 
 HOTKEYS (work in any app)
   Ctrl+Alt+P             Pause / resume (pausing turns the camera off)
-  Ctrl+Alt+C             Recalibrate
+  Ctrl+Alt+R             Quick re-centre (5 seconds) - after moving the camera or your seat
+  Ctrl+Alt+C             Full calibration
+  Ctrl+Alt+G             Open the control panel
   Ctrl+Alt+Arrow keys    Nudge the dot onto exactly where you're looking. Hold to keep moving;
                          it's remembered for that part of the screen.
   Ctrl+Alt+Z             Zoom-to-click on/off
@@ -43,7 +52,8 @@ TIPS FOR ACCURACY
   - Light your face evenly from the front; avoid a bright window behind you.
   - A camera centred BELOW the screen sees your eyes much better when you look down.
   - A 1080p or better webcam helps a lot.
-  - Sit where you calibrated. If you move a lot, press Ctrl+Alt+C.
+  - Moving your head closer/further/sideways is handled automatically.
+  - If the camera or laptop screen moves, press Ctrl+Alt+R (5-second re-centre).
 
 UPDATES (automatic)
   Gaze Clicker checks GitHub for a new version when it starts and every few hours.

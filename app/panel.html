@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gaze Clicker</title>
+<style>
+:root{--ink:#16181c;--mute:#6b7078;--line:#e4e6ea;--red:#e5192b;--soft:#f6f7f9;--ok:#17a34a}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,sans-serif;user-select:none}
+header{display:flex;align-items:center;gap:10px;padding:16px 18px 12px}
+header i{width:14px;height:14px;border-radius:50%;background:var(--red);box-shadow:0 0 0 3px #e5192b30;flex:none}
+header i.paused{background:#b9bcc2;box-shadow:none}
+header b{font-size:18px}
+header span{margin-left:auto;color:var(--mute);font-size:12px}
+#status{margin:0 18px 6px;padding:10px 12px;background:var(--soft);border-radius:8px;color:#333;min-height:40px}
+section{padding:10px 18px 4px}
+h2{font-size:12px;font-weight:600;color:var(--mute);margin:8px 0 8px;letter-spacing:.02em}
+button{font:inherit;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:8px 10px;cursor:pointer;min-height:38px;text-align:left}
+button:hover{border-color:#c9ccd2;background:var(--soft)}
+button:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+button small{display:block;color:var(--mute);font-size:12px}
+.big{width:100%;display:block;margin-bottom:8px}
+.pri{background:var(--ink);color:#fff;border-color:var(--ink)}
+.pri:hover{background:#2a2d33}
+.pri small{color:#c9ccd2}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{display:flex;align-items:center;gap:10px;padding:6px 0;cursor:pointer}
+label small{color:var(--mute);display:block;font-size:12px}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;accent-color:var(--red);flex:none}
+.row{display:flex;gap:8px}
+.row button{flex:1;text-align:center}
+.keys{color:var(--mute);font-size:12px;padding:4px 18px 16px;line-height:1.7}
+kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:2px 5px;background:var(--soft)}
+</style>
+</head>
+<body>
+<header><i id="led"></i><b>Gaze Clicker</b><span id="ver"></span></header>
+<div id="status">Starting…</div>
+
+<section>
+  <h2>CALIBRATION</h2>
+  <button class="big pri" data-act="recentre">Quick re‑centre · 5 seconds<small>Use this after moving the camera, the laptop screen or your seat</small></button>
+  <div class="grid">
+    <button data-act="cal-eyes">Eyes<small>25 dots, ~40 s</small></button>
+    <button data-act="cal-head">Head movement<small>~25 s</small></button>
+    <button data-act="cal-blink">Double‑blink<small>~20 s</small></button>
+    <button data-act="cal-check">Accuracy check<small>~10 s</small></button>
+  </div>
+  <button class="big" data-act="cal-full" style="margin-top:8px">Full calibration<small>Everything from scratch, ~1.5 min</small></button>
+</section>
+
+<section>
+  <h2>CLICKING</h2>
+  <label><input type="radio" name="mode" value="dot"><span>Red dot — the mouse only moves when I click</span></label>
+  <label><input type="radio" name="mode" value="cursor"><span>Mouse cursor follows my eyes</span></label>
+  <label><input type="checkbox" data-set="zoom"><span>Zoom‑to‑click<small>First double‑blink magnifies, second one clicks</small></span></label>
+  <label><input type="checkbox" data-set="snap"><span>Snap to buttons and links</span></label>
+  <label><input type="checkbox" data-set="learn"><span>Keep learning from my mouse clicks</span></label>
+</section>
+
+<section>
+  <h2>OTHER</h2>
+  <label><input type="checkbox" data-set="showCam"><span>Show camera preview</span></label>
+  <label><input type="checkbox" id="login"><span>Start with Windows</span></label>
+  <div class="row" style="margin-top:6px">
+    <button data-act="pause" id="pauseBtn">Pause</button>
+    <button data-act="clear-nudges">Clear nudges</button>
+    <button id="upd">Check for updates</button>
+  </div>
+</section>
+
+<div class="keys">
+  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> re‑centre · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> pause ·
+  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←↑→↓</kbd> nudge the dot · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd> this window<br>
+  Closing this window keeps Gaze Clicker running (red dot icon by the clock).
+</div>
+
+<script>
+{
+  const G = window.gaze, $ = id => document.getElementById(id);
+  let settings = {}, state = { calibrating: false, paused: false, ready: false };
+
+  function render() {
+    document.querySelectorAll("[data-set]").forEach(i => { i.checked = !!settings[i.dataset.set]; });
+    document.querySelectorAll("input[name=mode]").forEach(i => { i.checked = settings.mode === i.value; });
+    $("pauseBtn").textContent = state.paused ? "Resume" : "Pause";
+    $("led").className = state.paused ? "paused" : "";
+    document.querySelectorAll("[data-act^=cal-],[data-act=recentre]").forEach(b => {
+      b.disabled = state.calibrating || state.paused || (!state.ready && b.dataset.act !== "cal-full" && b.dataset.act !== "cal-blink");
+    });
+  }
+  document.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => G.action(b.dataset.act)));
+  document.querySelectorAll("[data-set]").forEach(i => i.addEventListener("change", async () => {
+    settings = await G.setSettings({ [i.dataset.set]: i.checked }); render();
+  }));
+  document.querySelectorAll("input[name=mode]").forEach(i => i.addEventListener("change", async () => {
+    settings = await G.setSettings({ mode: i.value }); render();
+  }));
+  $("login").addEventListener("change", async e => { e.target.checked = await G.setLogin(e.target.checked); });
+  $("upd").addEventListener("click", () => G.checkUpdates());
+
+  G.on("settings", s => { settings = s; render(); });
+  G.on("status", t => { $("status").textContent = t; });
+  G.on("state", s => { state = s; render(); });
+
+  (async () => {
+    settings = await G.getSettings();
+    const ps = await G.getPanelState();
+    if (ps.status) $("status").textContent = ps.status;
+    if (ps.state) state = ps.state;
+    $("ver").textContent = "version " + (await G.getVersion());
+    $("login").checked = await G.getLogin();
+    render();
+  })();
+}
+</script>
+</body>
+</html>

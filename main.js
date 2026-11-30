@@ -12,6 +12,7 @@ app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
+app.on("second-instance", () => { if (app.isReady()) showPanel(); });
 
 protocol.registerSchemesAsPrivileged([{
   scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
@@ -103,8 +104,25 @@ function snapPoint(x, y, radius) {
 }
 
 // ---------- overlay window ----------
-let win = null, tray = null, paused = false;
+let win = null, panel = null, tray = null, paused = false;
+let lastStatus = "", lastState = { calibrating: false, paused: false, ready: false };
 const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
+const sendPanel = (ch, data) => { if (panel && !panel.isDestroyed()) panel.webContents.send(ch, data); };
+
+// ---------- control panel window ----------
+function showPanel() {
+  if (panel && !panel.isDestroyed()) { panel.show(); panel.focus(); return; }
+  panel = new BrowserWindow({
+    width: 470, height: 760, resizable: false, maximizable: false, fullscreenable: false, show: false,
+    title: "Gaze Clicker", icon: path.join(__dirname, "assets", "icon.png"), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false }
+  });
+  panel.setMenu(null);
+  if (process.env.GAZE_DEBUG) panel.webContents.on("console-message", (e, ...a) => console.log("[panel]", e.message ?? a[1]));
+  panel.loadURL("app://gaze/panel.html");
+  panel.once("ready-to-show", () => panel.show());
+  panel.on("close", e => { if (!quitting) { e.preventDefault(); panel.hide(); } });
+}
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
   ".wasm": "application/wasm", ".json": "application/json", ".png": "image/png", ".task": "application/octet-stream", ".tflite": "application/octet-stream" };
@@ -151,7 +169,19 @@ function createOverlay() {
 
 // ---------- IPC from the overlay ----------
 ipcMain.handle("get-settings", () => settings);
-ipcMain.handle("set-settings", (_e, patch) => { Object.assign(settings, patch); saveSettings(); buildTray(); return settings; });
+ipcMain.handle("set-settings", (_e, patch) => {
+  Object.assign(settings, patch); saveSettings(); buildTray();
+  send("settings", settings); sendPanel("settings", settings);
+  return settings;
+});
+ipcMain.on("action", (_e, name) => send("hotkey", name));
+ipcMain.handle("get-version", () => localVersion());
+ipcMain.on("check-updates", () => checkForUpdates(true));
+const loginOpts = () => ({ path: process.execPath, args: [app.getAppPath(), "--hidden"] });
+ipcMain.handle("get-login", () => app.getLoginItemSettings(loginOpts()).openAtLogin);
+ipcMain.handle("set-login", (_e, on) => { app.setLoginItemSettings({ openAtLogin: !!on, ...loginOpts() }); buildTray(); return app.getLoginItemSettings(loginOpts()).openAtLogin; });
+ipcMain.handle("get-panel-state", () => ({ status: lastStatus, state: lastState }));
+ipcMain.on("state", (_e, st) => { lastState = st; sendPanel("state", st); });
 ipcMain.handle("load-cal", () => { try { return fs.readFileSync(CAL_FILE(), "utf8"); } catch { return null; } });
 ipcMain.handle("save-cal", (_e, json) => {
   try {
@@ -186,22 +216,27 @@ ipcMain.on("zoom-open", (_e, open) => {
   if (open && !escRegistered) escRegistered = globalShortcut.register("Escape", () => send("hotkey", "cancel-zoom"));
   if (!open && escRegistered) { globalShortcut.unregister("Escape"); escRegistered = false; }
 });
-ipcMain.on("status", (_e, text) => { if (tray) tray.setToolTip(("Gaze Clicker — " + text).slice(0, 120)); });
+ipcMain.on("status", (_e, text) => {
+  lastStatus = text; sendPanel("status", text);
+  if (tray) tray.setToolTip(("Gaze Clicker — " + text).slice(0, 120));
+});
 ipcMain.on("paused", (_e, v) => { paused = v; buildTray(); });
 
 // ---------- hotkeys ----------
 function toggle(key, label) {
   settings[key] = !settings[key]; saveSettings(); buildTray();
-  send("settings", settings); send("toast", `${label}: ${settings[key] ? "on" : "off"}`);
+  send("settings", settings); sendPanel("settings", settings); send("toast", `${label}: ${settings[key] ? "on" : "off"}`);
 }
 function setMode(m) {
-  settings.mode = m; saveSettings(); buildTray(); send("settings", settings);
+  settings.mode = m; saveSettings(); buildTray(); send("settings", settings); sendPanel("settings", settings);
   send("toast", m === "cursor" ? "Mouse cursor follows your eyes" : "Red dot mode — the cursor only moves when you click");
 }
 function registerHotkeys() {
   const reg = (k, fn) => { try { globalShortcut.register(k, fn); } catch {} };
   reg("CommandOrControl+Alt+P", () => send("hotkey", "pause"));
   reg("CommandOrControl+Alt+C", () => send("hotkey", "recalibrate"));
+  reg("CommandOrControl+Alt+R", () => send("hotkey", "recentre"));
+  reg("CommandOrControl+Alt+G", () => showPanel());
   reg("CommandOrControl+Alt+M", () => setMode(settings.mode === "dot" ? "cursor" : "dot"));
   reg("CommandOrControl+Alt+Z", () => toggle("zoom", "Zoom‑to‑click"));
   reg("CommandOrControl+Alt+V", () => toggle("showCam", "Camera preview"));
@@ -288,12 +323,14 @@ function buildTray() {
   if (!tray) {
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "assets", "icon.png")));
     tray.setToolTip("Gaze Clicker");
-    tray.on("click", () => tray.popUpContextMenu());
+    tray.on("click", () => showPanel());
   }
-  const login = app.getLoginItemSettings({ path: process.execPath, args: [app.getAppPath()] }).openAtLogin;
+  const login = app.getLoginItemSettings(loginOpts()).openAtLogin;
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open control panel  (Ctrl+Alt+G)", click: () => showPanel() },
     { label: paused ? "Resume  (Ctrl+Alt+P)" : "Pause  (Ctrl+Alt+P)", click: () => send("hotkey", "pause") },
-    { label: "Recalibrate  (Ctrl+Alt+C)", click: () => send("hotkey", "recalibrate") },
+    { label: "Quick re‑centre  (Ctrl+Alt+R)", click: () => send("hotkey", "recentre") },
+    { label: "Full calibration  (Ctrl+Alt+C)", click: () => send("hotkey", "recalibrate") },
     { type: "separator" },
     { label: "Red dot — click on double‑blink", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
     { label: "Mouse cursor follows my eyes", type: "radio", checked: settings.mode === "cursor", click: () => setMode("cursor") },
@@ -303,7 +340,7 @@ function buildTray() {
     { label: "Keep learning from my mouse clicks", type: "checkbox", checked: settings.learn, click: () => toggle("learn", "Learning from clicks") },
     { label: "Show camera  (Ctrl+Alt+V)", type: "checkbox", checked: settings.showCam, click: () => toggle("showCam", "Camera preview") },
     { label: "Start with Windows", type: "checkbox", checked: login, click: i => {
-        app.setLoginItemSettings({ openAtLogin: i.checked, path: process.execPath, args: [app.getAppPath()] }); } },
+        app.setLoginItemSettings({ openAtLogin: i.checked, ...loginOpts() }); } },
     { type: "separator" },
     { label: `Check for updates  (version ${localVersion()})`, click: () => checkForUpdates(true) },
     { label: "Quit Gaze Clicker", click: () => app.quit() }
@@ -320,6 +357,7 @@ app.whenReady().then(() => {
   buildTray();
   startSnap();
   startMouseHook();
+  if (!process.argv.includes("--hidden")) showPanel();
   setTimeout(() => checkForUpdates(false), 8000);
   setInterval(() => checkForUpdates(false), 6 * 60 * 60 * 1000);
 });

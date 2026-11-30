@@ -12,8 +12,16 @@ contextBridge.exposeInMainWorld("gaze", {
   zoomOpen: open => ipcRenderer.send("zoom-open", open),
   status: text => ipcRenderer.send("status", text),
   paused: v => ipcRenderer.send("paused", v),
+  state: st => ipcRenderer.send("state", st),
+  // control panel
+  action: name => ipcRenderer.send("action", name),
+  getVersion: () => ipcRenderer.invoke("get-version"),
+  checkUpdates: () => ipcRenderer.send("check-updates"),
+  getLogin: () => ipcRenderer.invoke("get-login"),
+  setLogin: on => ipcRenderer.invoke("set-login", on),
+  getPanelState: () => ipcRenderer.invoke("get-panel-state"),
   on: (channel, cb) => {
-    const ok = ["hotkey", "settings", "toast", "real-click", "real-move", "screen-changed", "save-now"];
+    const ok = ["hotkey", "settings", "toast", "real-click", "real-move", "screen-changed", "save-now", "status", "state"];
     if (ok.includes(channel)) ipcRenderer.on(channel, (_e, data) => cb(data));
   }
 });
