@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gaze Clicker</title>
+<style>
+/* VOICE: calm instrument. IDEA: an optician's test card. PICTURE: targets grid + red gaze dot.
+   COLOUR: white, ink, one red. TYPE: system sans. LAYOUT: thin bar on top, targets fill the screen. */
+:root{--bg:#fff;--ink:#16181c;--mute:#6b7078;--line:#e4e6ea;--red:#e5192b}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#bar{position:fixed;top:0;left:0;right:0;height:56px;display:flex;gap:10px;align-items:center;padding:0 16px;border-bottom:1px solid var(--line);background:#fffffff2;z-index:5}
+#bar b{font-size:17px;margin-right:6px}
+#status{color:var(--mute);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{font:inherit;padding:9px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;min-height:40px}
+button.pri{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+label{color:var(--mute);display:flex;gap:6px;align-items:center;white-space:nowrap}
+#grid{position:fixed;top:56px;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr);gap:18px;padding:18px}
+.t{border:2px solid var(--line);border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:20px;transition:background .25s,border-color .25s}
+.t span{font-size:13px;color:var(--mute)}
+.t.hit{background:var(--red);color:#fff;border-color:var(--red)}
+.t.hit span{color:#fff}
+.t.hover{border-color:var(--ink)}
+#dot{position:fixed;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--red);box-shadow:0 0 0 4px #e5192b40;pointer-events:none;z-index:20;display:none;left:50%;top:50%}
+#dot.frozen{box-shadow:0 0 0 4px #e5192b40,0 0 0 9px #e5192b25}
+.ripple{position:fixed;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:3px solid var(--red);pointer-events:none;z-index:19;animation:rip .6s ease-out forwards}
+@keyframes rip{to{transform:scale(5);opacity:0}}
+#cal{position:fixed;inset:0;background:#fff;z-index:30;display:none}
+#cal .c{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:var(--red);transition:left .4s,top .4s}
+#cal .c::after{content:"";position:absolute;inset:13px;border-radius:50%;background:#fff}
+#cal .c.go{animation:shrink .8s linear forwards}
+#cal .c.head{animation:pulse 1s ease-in-out infinite}
+@keyframes shrink{to{transform:scale(.45)}}
+@keyframes pulse{50%{transform:scale(.7)}}
+#calMsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:560px;text-align:center;font-size:19px;line-height:1.4;background:#fff;padding:18px 22px;border-radius:12px;box-shadow:0 4px 30px #0002;display:none}
+#calHint{position:absolute;left:0;right:0;bottom:3%;text-align:center;color:var(--mute);font-size:16px}
+#intro{position:fixed;inset:56px 0 0 0;background:#fff;z-index:10;display:flex;align-items:center;justify-content:center;padding:24px}
+#intro div{max-width:580px}
+#intro h1{font-size:40px;line-height:1.05;margin:0 0 14px}
+#intro ol{padding-left:20px;color:#333}
+#intro li{margin:6px 0}
+#cam{position:fixed;right:16px;bottom:16px;width:240px;border-radius:10px;transform:scaleX(-1);z-index:6;border:2px solid var(--line);display:none}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>Gaze Clicker</b>
+  <span id="status">Press Start to turn on the camera.</span>
+  <label>Double‑blink window <input id="win" type="range" min="400" max="1200" step="50" value="700"> <span id="winv">700ms</span></label>
+  <button id="camBtn">Camera</button>
+  <button id="recal">Recalibrate</button>
+  <button id="start" class="pri">Start</button>
+</div>
+
+<div id="grid"></div>
+
+<div id="intro"><div>
+  <h1>Look to point.<br>Blink twice to click.</h1>
+  <ol>
+    <li>Press <b>Start</b> and allow the camera. It goes fullscreen so every corner lines up. Sit about an arm’s length away, face lit from the front.</li>
+    <li><b>Eye step (≈40 s):</b> keep your head still and follow the red dot with your eyes, all the way into the corners.</li>
+    <li><b>Head step (≈20 s):</b> keep your eyes locked on the pulsing dot while you slowly turn and move your head. This teaches it to ignore your head.</li>
+    <li><b>Double‑blink step (≈20 s):</b> double‑blink five times when asked, so it learns exactly what your double‑blink looks like.</li>
+    <li><b>Check (≈8 s):</b> look at five dots so it can measure its accuracy.</li>
+    <li>Then the red dot follows your eyes. Blink twice quickly to click. Normal mouse clicks keep improving it.</li>
+  </ol>
+</div></div>
+
+<div id="cal"><div class="c" id="calDot"></div><div id="calHint"></div><div id="calMsg"></div></div>
+<div id="dot"></div>
+<video id="cam" playsinline muted></video>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const $ = id => document.getElementById(id);
+const video = $("cam"), dot = $("dot"), statusEl = $("status");
+const setStatus = s => statusEl.textContent = s;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+
+// ---------- demo targets ----------
+const grid = $("grid");
+for (let i = 0; i < 12; i++) {
+  const t = document.createElement("div");
+  t.className = "t"; t.dataset.n = 0;
+  t.innerHTML = `Target ${i + 1}<span>0 clicks</span>`;
+  t.addEventListener("click", () => {
+    t.dataset.n = +t.dataset.n + 1;
+    t.querySelector("span").textContent = t.dataset.n + (t.dataset.n == 1 ? " click" : " clicks");
+    t.classList.add("hit"); setTimeout(() => t.classList.remove("hit"), 500);
+  });
+  grid.appendChild(t);
+}
+
+// ---------- face model ----------
+let landmarker = null, running = false, lastVideoTime = -1, stream = null;
+async function initModel() {
+  if (landmarker) return;
+  const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const opts = d => ({
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task", delegate: d },
+    runningMode: "VIDEO", numFaces: 1,
+    outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true
+  });
+  try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("GPU")); }
+  catch { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("CPU")); }
+}
+addEventListener("pagehide", () => stream?.getTracks().forEach(t => t.stop()));
+
+// ---------- measurements ----------
+function eyeFeat(L, a, b, iris) {
+  const A = L[a], B = L[b], I = L[iris];
+  const ux = B.x - A.x, uy = B.y - A.y, w = Math.hypot(ux, uy) || 1e-6;
+  const nx = ux / w, ny = uy / w, mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+  const dx = I.x - mx, dy = I.y - my;
+  return [(dx * nx + dy * ny) / w, (-dx * ny + dy * nx) / w];
+}
+function measure(res) {
+  const L = res.faceLandmarks[0];
+  const [rx, ry] = eyeFeat(L, 33, 133, 468);
+  const [lx, ly] = eyeFeat(L, 362, 263, 473);
+  const bs = {};
+  for (const c of res.faceBlendshapes?.[0]?.categories || []) bs[c.categoryName] = c.score;
+  const g = k => bs[k] || 0;
+  const m = Array.from(res.facialTransformationMatrixes?.[0]?.data || [1,0,0,0,0,1,0,0,0,0,1,0,0,0,-50,1]);
+  return {
+    rx, ry, lx, ly, ex: (rx + lx) / 2, ey: (ry + ly) / 2,
+    hL: g("eyeLookInLeft") - g("eyeLookOutLeft"), vL: g("eyeLookUpLeft") - g("eyeLookDownLeft"),
+    hR: g("eyeLookOutRight") - g("eyeLookInRight"), vR: g("eyeLookUpRight") - g("eyeLookDownRight"),
+    blink: Math.min(g("eyeBlinkLeft"), g("eyeBlinkRight")),
+    open: 1 - (g("eyeBlinkLeft") + g("eyeBlinkRight")) / 2,
+    m
+  };
+}
+
+// Feature vector: eye-in-head signals + head pose + 3D gaze-ray hits on the screen plane.
+let off = { ex: 0, ey: 0 };
+function features(r) {
+  const m = r.m, f = [m[8], m[9], m[10]], ax = [m[0], m[1], m[2]], ay = [m[4], m[5], m[6]], t = [m[12], m[13], m[14]];
+  const ex = r.ex - off.ex, ey = r.ey - off.ey;
+  const h = (r.hL + r.hR) / 2, v = (r.vL + r.vR) / 2;
+  const out = [r.rx, r.ry, r.lx, r.ly, r.hL, r.vL, r.hR, r.vR, r.open, ex * ex, ey * ey, ex * ey, h * v, ey * r.open,
+               f[0], f[1], t[0], t[1], t[2]];
+  for (const sx of [1, -1]) for (const sy of [1, -1]) {
+    const a = 2.5 * sx * ex + 0.35 * sx * h, b = 4 * sy * ey - 0.35 * sy * v;
+    const d = [f[0] + a * ax[0] + b * ay[0], f[1] + a * ax[1] + b * ay[1], f[2] + a * ax[2] + b * ay[2]];
+    const s = Math.abs(t[2]) / Math.max(Math.abs(d[2]), 0.2);
+    out.push(s * d[0], s * d[1]);
+  }
+  return out;
+}
+
+// ---------- ridge regression with outlier rejection ----------
+let samples = [];  // {r, x, y, w}
+let model = null;
+function solve(A, b) {
+  const n = b.length;
+  for (let i = 0; i < n; i++) {
+    let p = i; for (let k = i + 1; k < n; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
+    [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]];
+    const d = A[i][i] || 1e-9;
+    for (let k = i + 1; k < n; k++) { const q = A[k][i] / d; for (let j = i; j < n; j++) A[k][j] -= q * A[i][j]; b[k] -= q * b[i]; }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let j = i + 1; j < n; j++) s -= A[i][j] * x[j]; x[i] = s / (A[i][i] || 1e-9); }
+  return x;
+}
+function fitOnce(rows) {
+  const d = rows[0].f.length, N = rows.length;
+  const mu = new Array(d).fill(0), sd = new Array(d).fill(0);
+  for (const s of rows) s.f.forEach((v, i) => mu[i] += v / N);
+  for (const s of rows) s.f.forEach((v, i) => sd[i] += (v - mu[i]) ** 2 / N);
+  for (let i = 0; i < d; i++) sd[i] = Math.sqrt(sd[i]) || 1;
+  const D = d + 1, lam = 1.5;
+  const A = Array.from({ length: D }, () => new Array(D).fill(0)), bx = new Array(D).fill(0), by = new Array(D).fill(0);
+  for (const s of rows) {
+    const z = [1, ...s.f.map((v, i) => (v - mu[i]) / sd[i])], w = s.w;
+    for (let i = 0; i < D; i++) { bx[i] += w * z[i] * s.x; by[i] += w * z[i] * s.y; for (let j = 0; j < D; j++) A[i][j] += w * z[i] * z[j]; }
+  }
+  for (let i = 1; i < D; i++) A[i][i] += lam;
+  return { mu, sd, bx: solve(A.map(r => r.slice()), bx.slice()), by: solve(A.map(r => r.slice()), by.slice()) };
+}
+function predictWith(M, f) {
+  const z = [1, ...f.map((v, i) => (v - M.mu[i]) / M.sd[i])];
+  let x = 0, y = 0; for (let i = 0; i < z.length; i++) { x += z[i] * M.bx[i]; y += z[i] * M.by[i]; }
+  return [x, y];
+}
+function fit() {
+  if (samples.length < 40) return;
+  let rows = samples.map(s => ({ f: features(s.r), x: s.x, y: s.y, w: s.w }));
+  let M = fitOnce(rows);
+  const err = rows.map(s => { const [px, py] = predictWith(M, s.f); return Math.hypot(px - s.x, py - s.y); });
+  const med = [...err].sort((a, b) => a - b)[err.length >> 1];
+  const kept = rows.filter((_, i) => err[i] < 2.5 * med + 25);
+  if (kept.length > 40) M = fitOnce(kept);
+  model = M;
+}
+const predict = r => predictWith(model, features(r));
+
+// ---------- One Euro smoothing (steady on fixations, fast on jumps) ----------
+class OneEuro {
+  constructor(minCut = 1.1, beta = 0.01, dCut = 1) { Object.assign(this, { minCut, beta, dCut, x: null, dx: 0, t: 0 }); }
+  a(c, dt) { const r = 2 * Math.PI * c * dt; return r / (r + 1); }
+  f(v, t) {
+    if (this.x === null) { this.x = v; this.t = t; return v; }
+    const dt = Math.max((t - this.t) / 1000, 1e-3); this.t = t;
+    const dx = (v - this.x) / dt; this.dx += this.a(this.dCut, dt) * (dx - this.dx);
+    this.x += this.a(this.minCut + this.beta * Math.abs(this.dx), dt) * (v - this.x); return this.x;
+  }
+}
+const fx = new OneEuro(), fy = new OneEuro();
+
+// ---------- state ----------
+let latest = null;
+let gaze = { x: innerWidth / 2, y: innerHeight / 2 };
+const history = [];   // [t, x, y]
+let calibrating = false, collecting = null, blinkRec = null;
+function posAt(t) {
+  for (let i = history.length - 1; i >= 0; i--) if (history[i][0] <= t) return { x: history[i][1], y: history[i][2] };
+  return { ...gaze };
+}
+// where you were looking just before the eyelids started to move (median of a short window = steadier)
+function holdPoint(t) {
+  const w = history.filter(h => h[0] >= t - 420 && h[0] <= t - 110);
+  if (w.length >= 3) return { x: median(w.map(h => h[1])), y: median(w.map(h => h[2])) };
+  return posAt(t - 160);
+}
+
+// ---------- blink handling: thresholds are personalised by the double-blink calibration ----------
+const B = { onset: 0.12, close: 0.32, reopen: 0.15, minDur: 30, maxDur: 450 };
+let base = 0.15, prevB = 0, phase = "open", onsetAt = 0, closedAt = 0, settleUntil = 0, hold = null;
+let blinks = [], cooldownUntil = 0;
+const frozen = t => phase !== "open" || t < settleUntil;
+function onBlinkFrame(b, t) {
+  const rel = b - base, rising = b - prevB; prevB = b;
+  if (phase === "open") {
+    if (rel > B.onset && (rising > 0.05 || rel > B.close * 0.85)) {
+      phase = "closing"; onsetAt = t;
+      if (!hold) hold = holdPoint(t);
+    } else if (t >= settleUntil) {
+      base += 0.04 * (b - base); base = Math.min(base, 0.55);
+      hold = null;
+    }
+  } else if (phase === "closing") {
+    if (rel > B.close) { phase = "closed"; closedAt = t; }
+    else if (rel < B.onset * 0.6 || t - onsetAt > 300) { phase = "open"; settleUntil = t + 120; }
+  } else if (phase === "closed") {
+    if (rel < B.reopen) {
+      phase = "open"; settleUntil = t + 260;
+      const dur = t - closedAt;
+      const win = +$("win").value;
+      if (dur > B.minDur && dur < B.maxDur) {
+        blinks = blinks.filter(x => t - x < win); blinks.push(t);
+        if (blinks.length >= 2 && t > cooldownUntil && !calibrating && model) {
+          const p = hold || gaze; doClick(p.x, p.y); blinks = []; cooldownUntil = t + 900;
+        } else settleUntil = Math.max(settleUntil, t + win * 0.6); // keep the dot parked for the 2nd blink
+      } else blinks = [];
+    } else if (t - closedAt > 1500) { phase = "open"; settleUntil = t + 300; blinks = []; }
+  }
+}
+function doClick(x, y) {
+  const r = document.createElement("div"); r.className = "ripple";
+  r.style.left = x + "px"; r.style.top = y + "px"; document.body.appendChild(r);
+  setTimeout(() => r.remove(), 650);
+  const el = document.elementFromPoint(x, y);
+  if (el) (el.closest(".t,button") || el).dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y, view: window }));
+  setStatus(`Blink‑click at ${Math.round(x)}, ${Math.round(y)}`);
+}
+
+// ---------- main loop ----------
+let hoverEl = null;
+function loop() {
+  if (!running) return;
+  const now = performance.now();
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const res = landmarker.detectForVideo(video, now);
+    if (res.faceLandmarks?.length) {
+      const r = measure(res);
+      latest = r;
+      onBlinkFrame(r.blink, now);
+      if (blinkRec) blinkRec.push([now, r.blink]);
+      const fz = frozen(now);
+      if (collecting && !fz) collecting.push(r);
+      if (model && !calibrating) {
+        if (!fz) {
+          const [px, py] = predict(r);
+          const sx = fx.f(px, now), sy = fy.f(py, now);
+          const [cx, cy] = corrAt(sx, sy);
+          rawPos = { x: sx, y: sy };
+          gaze.x = Math.min(innerWidth - 2, Math.max(2, sx + cx + nudge.x));
+          gaze.y = Math.min(innerHeight - 2, Math.max(2, sy + cy + nudge.y));
+          history.push([now, gaze.x, gaze.y]); while (history.length > 90) history.shift();
+        }
+        const p = fz && hold ? hold : gaze;
+        dot.style.left = p.x + "px"; dot.style.top = p.y + "px";
+        dot.classList.toggle("frozen", fz);
+        const el = document.elementFromPoint(p.x, p.y)?.closest(".t");
+        if (el !== hoverEl) { hoverEl?.classList.remove("hover"); el?.classList.add("hover"); hoverEl = el; }
+      }
+    } else latest = null;
+  }
+  requestAnimationFrame(loop);
+}
+
+// ---------- double-blink calibration ----------
+// Records 5 double-blinks, then sets the closed/open levels, blink length and the gap between the two blinks to match you.
+async function blinkStep() {
+  cDot.className = "c"; place(.5, .5);
+  await say("Step 3 of 4 — teach it your double‑blink. Each time the dot turns black, look at it and double‑blink the way you’ll do it to click.", 4500);
+  const spots = [[.3, .35], [.7, .35], [.5, .5], [.3, .65], [.7, .65]];
+  const trials = [];
+  for (let i = 0; i < spots.length; i++) {
+    place(...spots[i]); cDot.className = "c"; hint.textContent = "Get ready…"; await wait(1100);
+    cDot.style.setProperty("background", "#16181c");
+    hint.textContent = `Double‑blink now (${i + 1} of ${spots.length})`;
+    blinkRec = []; await wait(2400);
+    trials.push(blinkRec); blinkRec = null;
+    cDot.style.removeProperty("background"); hint.textContent = "";
+  }
+  const durs = [], gaps = [], depths = [], bases = [];
+  for (const tr of trials) {
+    if (tr.length < 10) continue;
+    const vals = tr.map(p => p[1]).sort((a, b) => a - b);
+    const b0 = vals[Math.floor(vals.length * 0.2)], pk = vals[vals.length - 1];
+    if (pk - b0 < 0.18) continue;
+    const mid = b0 + 0.5 * (pk - b0), segs = []; let st = null;
+    for (const [t, b] of tr) {
+      if (b > mid && st === null) st = t;
+      else if (b <= mid && st !== null) { segs.push([st, t]); st = null; }
+    }
+    if (segs.length < 2) continue;
+    depths.push(pk - b0); bases.push(b0);
+    durs.push(segs[0][1] - segs[0][0], segs[1][1] - segs[1][0]);
+    gaps.push(segs[1][1] - segs[0][1]);
+  }
+  if (depths.length >= 2) {
+    const depth = median(depths);
+    B.close = clamp(depth * 0.5, 0.15, 0.5);   // halfway down = "closed"
+    B.onset = B.close * 0.4;                   // first sign of the lids moving
+    B.reopen = B.close * 0.45;
+    B.minDur = clamp(Math.min(...durs) * 0.4, 20, 80);
+    B.maxDur = clamp(Math.max(...durs) * 1.8, 250, 800);
+    base = median(bases);
+    const w = clamp(Math.round((Math.max(...gaps) * 1.5 + 150) / 50) * 50, 400, 1200);
+    $("win").value = w; $("winv").textContent = w + "ms";
+  }
+  return depths.length;
+}
+
+// ---------- calibration ----------
+const cal = $("cal"), cDot = $("calDot"), msg = $("calMsg"), hint = $("calHint");
+async function say(text, ms) { msg.textContent = text; msg.style.display = "block"; await wait(ms); msg.style.display = "none"; }
+function place(px, py) { cDot.style.left = px * innerWidth + "px"; cDot.style.top = py * innerHeight + "px"; }
+async function calibrate() {
+  calibrating = true; model = null; samples = []; corrections = []; nudge = { x: 0, y: 0 }; dot.style.display = "none";
+  cal.style.display = "block"; hint.textContent = ""; cDot.className = "c"; place(.5, .5);
+  await say("Step 1 of 4 — keep your head still and follow the red dot with only your eyes. Look right at its centre, even in the corners.", 3500);
+
+  // 25-point grid reaching the edges, snake order, centre first
+  const g = [0.03, 0.27, 0.5, 0.73, 0.97];
+  const pts = [[.5, .5]];
+  g.forEach((y, j) => (j % 2 ? [...g].reverse() : g).forEach(x => pts.push([x, y])));
+  const centre = [];
+  for (const [px, py] of pts) {
+    cDot.className = "c";
+    place(px, py); await wait(600);
+    cDot.classList.add("go");
+    collecting = []; await wait(800);
+    const s = collecting.map(r => ({ r, x: px * innerWidth, y: py * innerHeight, w: 1 })); collecting = null;
+    samples.push(...s);
+    if (px === .5 && py === .5) centre.push(...s);
+  }
+  if (centre.length) {
+    off.ex = centre.reduce((a, s) => a + s.r.ex, 0) / centre.length;
+    off.ey = centre.reduce((a, s) => a + s.r.ey, 0) / centre.length;
+  }
+
+  // head-movement step: eyes fixed, head moves -> learn to cancel the head
+  cDot.className = "c"; place(.5, .5);
+  await say("Step 2 of 4 — keep your eyes locked on the dot and slowly move your head around: turn left and right, tilt up and down, lean a little.", 4000);
+  cDot.className = "c head";
+  for (const [px, py] of [[.5, .5], [.15, .2], [.85, .2], [.85, .8], [.15, .8]]) {
+    place(px, py); hint.textContent = "Eyes on the dot · slowly move your head"; await wait(700);
+    collecting = []; await wait(3200);
+    samples.push(...collecting.map(r => ({ r, x: px * innerWidth, y: py * innerHeight, w: 1 }))); collecting = null;
+  }
+  hint.textContent = "";
+  fit();
+  if (!model) { cal.style.display = "none"; calibrating = false; setStatus("Couldn’t see your eyes clearly. Improve the lighting and press Recalibrate."); return; }
+
+  // double-blink calibration
+  const nBlinks = await blinkStep();
+
+  // accuracy check (then fold those points into the model too)
+  cDot.className = "c"; place(.5, .5);
+  await say("Step 4 of 4 — quick accuracy check. Look at each dot.", 2200);
+  const errs = [];
+  for (const [px, py] of [[.1, .9], [.9, .1], [.5, .5], [.9, .9], [.1, .1]]) {
+    place(px, py); await wait(700);
+    collecting = []; await wait(700);
+    const got = collecting; collecting = null;
+    if (got.length) {
+      const pred = got.map(predict), mx = pred.reduce((a, p) => a + p[0], 0) / pred.length, my = pred.reduce((a, p) => a + p[1], 0) / pred.length;
+      errs.push(Math.hypot(mx - px * innerWidth, my - py * innerHeight));
+      samples.push(...got.map(r => ({ r, x: px * innerWidth, y: py * innerHeight, w: 1 })));
+    }
+  }
+  fit();
+  cal.style.display = "none"; calibrating = false; dot.style.display = "block";
+  const e = errs.length ? Math.round(errs.reduce((a, b) => a + b, 0) / errs.length) : null;
+  const pct = e === null ? "" : ` · Average error ${e}px (${Math.round(100 * e / Math.hypot(innerWidth, innerHeight))}% of screen)`;
+  const bl = nBlinks >= 2 ? ` · Double‑blink learned (${nBlinks}/5)` : " · Double‑blink not picked up — Recalibrate and blink a bit firmer";
+  setStatus(`Tracking${pct}${bl}.`);
+}
+
+// ---------- Shift + arrow keys: nudge the dot onto exactly where you're looking ----------
+// Each nudge is remembered for that area of the screen and blended smoothly with nearby nudges.
+let corrections = [];          // {x, y, dx, dy} at raw (uncorrected) positions
+let nudge = { x: 0, y: 0 };    // live adjustment while keys are held
+let rawPos = { x: innerWidth / 2, y: innerHeight / 2 };
+const held = new Set();
+function corrAt(x, y) {
+  if (!corrections.length) return [0, 0];
+  const s = 0.28 * Math.hypot(innerWidth, innerHeight);
+  let sw = 0, sx = 0, sy = 0;
+  for (const c of corrections) {
+    const w = Math.exp(-((x - c.x) ** 2 + (y - c.y) ** 2) / (2 * s * s));
+    sw += w; sx += w * c.dx; sy += w * c.dy;
+  }
+  const k = 1 / (sw + 0.15);   // far from every nudge, the effect fades out gently
+  return [sx * k, sy * k];
+}
+function commitNudge() {
+  if (!nudge.x && !nudge.y) return;
+  const [cx, cy] = corrAt(rawPos.x, rawPos.y);
+  const want = { dx: cx + nudge.x, dy: cy + nudge.y };
+  corrections = corrections.filter(c => Math.hypot(c.x - rawPos.x, c.y - rawPos.y) > 90);
+  corrections.push({ x: rawPos.x, y: rawPos.y, ...want });
+  // solve so the blended correction at this spot lands exactly where you put it
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = corrAt(rawPos.x, rawPos.y), c = corrections[corrections.length - 1];
+    c.dx += want.dx - ax; c.dy += want.dy - ay;
+  }
+  nudge = { x: 0, y: 0 };
+}
+const ARROWS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+addEventListener("keydown", e => {
+  if (!e.shiftKey || !ARROWS[e.key] || !model || calibrating) return;
+  e.preventDefault(); held.add(e.key);
+});
+addEventListener("keyup", e => {
+  if (ARROWS[e.key]) held.delete(e.key);
+  if (e.key === "Shift") held.clear();
+  if (!held.size) commitNudge();
+});
+addEventListener("blur", () => { held.clear(); commitNudge(); });
+let lastNudgeT = performance.now();
+(function nudgeLoop(t) {
+  const dt = Math.min(0.05, (t - lastNudgeT) / 1000); lastNudgeT = t;
+  for (const k of held) { nudge.x += ARROWS[k][0] * 70 * dt; nudge.y += ARROWS[k][1] * 70 * dt; }
+  requestAnimationFrame(nudgeLoop);
+})(lastNudgeT);
+
+// mouse clicks = extra training points (you look where you click)
+addEventListener("pointerdown", e => {
+  if (!e.isTrusted || calibrating || !latest || !model || frozen(performance.now())) return;
+  if (e.target.closest("#bar")) return;
+  for (let i = 0; i < 4; i++) samples.push({ r: latest, x: e.clientX, y: e.clientY, w: 1 });
+  if (samples.length > 2500) samples.splice(0, 4);
+  fit();
+});
+
+// ---------- controls ----------
+async function openCamera() {
+  const tries = [
+    { video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" } },
+    { video: { width: { ideal: 640 }, height: { ideal: 480 } } },
+    { video: true }
+  ];
+  let last;
+  for (let round = 0; round < 2; round++) for (const c of tries) {
+    try { return await navigator.mediaDevices.getUserMedia(c); }
+    catch (e) {
+      last = e;
+      if (e.name === "NotAllowedError") throw e;
+      setStatus("Camera slow to respond — retrying…"); await wait(800);
+    }
+  }
+  throw last;
+}
+const goFull = () => document.documentElement.requestFullscreen?.().catch(() => {});
+$("win").oninput = e => $("winv").textContent = e.target.value + "ms";
+$("camBtn").onclick = () => video.style.display = video.style.display === "block" ? "none" : "block";
+$("recal").onclick = async () => { if (!running || calibrating) return; goFull(); await wait(500); calibrate(); };
+$("start").onclick = async () => {
+  if (running) return;
+  goFull();
+  try {
+    setStatus("Asking for the camera…");
+    stream = await openCamera();
+    video.srcObject = stream; await video.play();
+    video.style.display = "block";
+    setStatus("Loading the face model (a few seconds the first time)…");
+    await initModel();
+    running = true; $("intro").style.display = "none"; $("start").textContent = "Running";
+    loop();
+    setStatus("Finding your face…");
+    for (let i = 0; i < 50 && !latest; i++) await wait(100);
+    await wait(400);
+    calibrate();
+  } catch (err) {
+    const n = err?.name;
+    setStatus(n === "NotReadableError" || n === "AbortError" || /timeout/i.test(err?.message || "")
+        ? "Your camera isn’t responding (it’s stuck or in use by another app/tab). Close other camera apps, quit and reopen Chrome, then press Start."
+      : n === "NotAllowedError" ? "Camera permission was blocked — allow it in the address bar and press Start again."
+      : "Couldn’t start: " + (err?.message || err));
+  }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gaze Clicker</title>
+<style>
+:root{--ink:#16181c;--mute:#6b7078;--line:#e4e6ea;--red:#e5192b}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;font:15px/1.4 "Segoe UI",system-ui,sans-serif;color:var(--ink);user-select:none}
+body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing .ripple{visibility:hidden}
+#dot{position:fixed;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px #fff,0 0 0 5px #e5192b55;z-index:20;display:none;left:50%;top:50%;pointer-events:none}
+#dot.frozen{box-shadow:0 0 0 2px #fff,0 0 0 5px #e5192b55,0 0 0 10px #e5192b30}
+.ripple{position:fixed;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:3px solid var(--red);pointer-events:none;z-index:19;animation:rip .6s ease-out forwards}
+@keyframes rip{to{transform:scale(5);opacity:0}}
+#toast{position:fixed;top:18px;left:50%;transform:translateX(-50%);background:#16181ce8;color:#fff;padding:10px 18px;border-radius:22px;font-size:15px;z-index:50;opacity:0;transition:opacity .25s;max-width:80vw;text-align:center}
+#toast.show{opacity:1}
+#cal{position:fixed;inset:0;background:#fff;z-index:30;display:none}
+#cal .c{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:var(--red);transition:left .4s,top .4s}
+#cal .c::after{content:"";position:absolute;inset:13px;border-radius:50%;background:#fff}
+#cal .c.go{animation:shrink .8s linear forwards}
+#cal .c.head{animation:pulse 1s ease-in-out infinite}
+@keyframes shrink{to{transform:scale(.45)}}
+@keyframes pulse{50%{transform:scale(.7)}}
+#calMsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:600px;text-align:center;font-size:20px;line-height:1.4;background:#fff;padding:20px 24px;border-radius:12px;box-shadow:0 4px 30px #0002;display:none}
+#calHint{position:absolute;left:0;right:0;bottom:3%;text-align:center;color:var(--mute);font-size:17px}
+#camWrap{position:fixed;right:16px;bottom:56px;width:240px;z-index:25;display:none}
+#cam{display:block;width:100%;border-radius:10px;transform:scaleX(-1);border:2px solid #fff;box-shadow:0 2px 14px #0004}
+#zoom{position:fixed;z-index:22;display:none;border:4px solid var(--red);border-radius:10px;box-shadow:0 10px 50px #0007;overflow:hidden;background:#000}
+#zoom img{display:block;width:100%;height:100%;image-rendering:auto}
+#zoomCap{position:fixed;z-index:23;display:none;background:#16181ce8;color:#fff;padding:6px 14px;border-radius:16px;font-size:14px;white-space:nowrap;transform:translateX(-50%)}
+#start{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border-radius:14px;box-shadow:0 10px 50px #0004;padding:22px 28px;font-size:17px;z-index:60;display:none;max-width:560px;text-align:center}
+</style>
+</head>
+<body>
+<div id="dot"></div>
+<div id="toast"></div>
+<div id="zoom"><img id="zoomImg" alt=""></div>
+<div id="zoomCap">Look at the exact spot · double‑blink to click · look away or Esc to cancel</div>
+<div id="cal"><div class="c" id="calDot"></div><div id="calHint"></div><div id="calMsg"></div></div>
+<div id="camWrap"><video id="cam" playsinline muted></video></div>
+<div id="start"></div>
+<script type="module" src="renderer.js"></script>
+</body>
+</html>

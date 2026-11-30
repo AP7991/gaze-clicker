@@ -1,0 +1,19 @@
+{
+  "name": "gaze-clicker",
+  "productName": "Gaze Clicker",
+  "version": "1.0.0",
+  "description": "Webcam eye tracking for Windows: look to point, double-blink to click, anywhere on the computer.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.14",
+    "koffi": "^2.16.4",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  }
+}

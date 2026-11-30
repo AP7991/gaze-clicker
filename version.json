@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "files": [
+    "package.json",
+    "package-lock.json",
+    "main.js",
+    "preload.js",
+    "snap.ps1",
+    "install.bat",
+    "make-shortcut.ps1",
+    "Start Gaze Clicker.vbs",
+    "README.txt",
+    "app/overlay.html",
+    "app/renderer.js",
+    "assets/icon.png",
+    "assets/icon.ico"
+  ]
+}
