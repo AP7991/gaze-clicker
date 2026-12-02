@@ -35,6 +35,36 @@ async function initModel() {
   catch { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("CPU", path)); }
 }
 
+// ---------- pre-trained gaze AI (runs in a background worker on a crop of your face) ----------
+const ai = { worker: null, ready: false, busy: 0, backend: "", last: null, id: 0, ms: 0 };
+try {
+  ai.worker = new Worker("./gazeai.worker.js", { type: "module" });
+  ai.worker.onmessage = e => {
+    const d = e.data;
+    if (d.type === "ready") { ai.ready = d.ok; ai.backend = d.backend; console.log("gaze AI:", d.ok ? "running on " + d.backend : "unavailable"); return; }
+    ai.busy = 0;
+    if (!d.ok) return;
+    const t = performance.now(), prev = ai.last, k = prev && t - prev.t < 300 ? 0.6 : 1;   // light smoothing
+    ai.last = { yaw: prev ? prev.yaw + (d.yaw - prev.yaw) * k : d.yaw, pitch: prev ? prev.pitch + (d.pitch - prev.pitch) * k : d.pitch, t };
+    ai.ms = ai.ms ? ai.ms * 0.9 + d.ms * 0.1 : d.ms;
+  };
+  ai.worker.onerror = () => { ai.ready = false; };
+} catch { ai.worker = null; }
+function feedAI(L, now) {
+  if (!ai.ready || !video.videoWidth) return;
+  if (ai.busy && now - ai.busy < 2000) return;
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  for (const p of L) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+  const W = video.videoWidth, H = video.videoHeight, mx = (x1 - x0) * 0.08, my = (y1 - y0) * 0.08;
+  const sx = Math.max(0, (x0 - mx) * W), sy = Math.max(0, (y0 - my) * H);
+  const sw = Math.min(W - sx, (x1 - x0 + 2 * mx) * W), sh = Math.min(H - sy, (y1 - y0 + 2 * my) * H);
+  if (sw < 24 || sh < 24) return;
+  ai.busy = now; const id = ++ai.id;
+  createImageBitmap(video, sx, sy, sw, sh, { resizeWidth: 448, resizeHeight: 448, resizeQuality: "medium" })
+    .then(bitmap => ai.worker.postMessage({ id, bitmap }, [bitmap])).catch(() => { ai.busy = 0; });
+}
+const aiNow = now => ai.last && now - ai.last.t < 350 ? [ai.last.yaw, ai.last.pitch] : null;
+
 // ---------- measurements ----------
 function eyeFeat(L, a, b, iris) {
   const A = L[a], B = L[b], I = L[iris];
@@ -73,12 +103,13 @@ fitter.onmessage = e => {
   if (M && id > fitApplied) { model = M; fitApplied = id; }
   const done = fitWaiters.get(id); fitWaiters.delete(id); done?.(M);
 };
-function fitAsync() {
+function fitAsync(select = true) {
   const id = ++fitSeq;
-  return new Promise(res => { fitWaiters.set(id, res); fitter.postMessage({ id, samples, prev: model }); });
+  return new Promise(res => { fitWaiters.set(id, res); fitter.postMessage({ id, samples, prev: model, select }); });
 }
-let fitTimer = 0;
-function fitSoon(ms = 2500) { clearTimeout(fitTimer); fitTimer = setTimeout(fitAsync, ms); }
+let fitTimer = 0, quickFits = 0;
+// while learning from clicks: quick refit of the chosen model; re-pick the best model every 10th time
+function fitSoon(ms = 2500) { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitAsync(++quickFits % 10 === 0), ms); }
 function predict(r) { return predictAny(model, r, epoch) || [gaze.x, gaze.y]; }
 function trimSamples() {
   const MAX = 6000;
@@ -405,7 +436,9 @@ async function calibrate(kind = "full") {
       samples = []; corrections = []; epoch = 0; model = null;
       await stepEyes("Step 1 of 4");
       await stepHead("Step 2 of 4");
+      msg.textContent = "Training on your eyes…"; msg.style.display = "block";
       ok = !!(await fitAsync());
+      msg.style.display = "none";
       if (ok) { nBlinks = await stepBlink("Step 3 of 4"); err = await stepCheck("Step 4 of 4"); }
     } else if (kind === "eyes") { await stepEyes("Eyes"); ok = !!(await fitAsync()); if (ok) err = await stepCheck("Then"); }
     else if (kind === "head") { await stepHead("Head movement"); ok = !!(await fitAsync()); if (ok) err = await stepCheck("Then"); }
@@ -423,6 +456,8 @@ async function calibrate(kind = "full") {
     if (model) revealDot();
     const parts = [`${CAL_KINDS[kind]} done`];
     if (err !== null) parts.push(`typical error ${err}px (${Math.round(100 * err / Math.hypot(innerWidth, innerHeight))}% of screen)`);
+    if (model?.kind) parts.push(`using ${model.kind}` + (model.scores ? ` [test errors: ${Object.entries(model.scores).map(([k, v]) => `${k} ${v}px`).join(", ")}]` : "") +
+      (ai.ready ? ` · gaze AI on ${ai.backend}, ${Math.round(ai.ms)}ms` : " · gaze AI not running"));
     if (nBlinks !== null) parts.push(nBlinks >= 2 ? `double‑blink learned (${nBlinks}/5)` : "double‑blink not picked up — try Double‑blink again, a bit firmer");
     setStatus(parts.join(" · ") + ".");
     saveCal();
@@ -514,6 +549,8 @@ function loop() {
     const res = landmarker.detectForVideo(video, now);
     if (res.faceLandmarks?.length) {
       const r = measure(res);
+      feedAI(res.faceLandmarks[0], now);
+      r.ai = aiNow(now);
       latest = r; lastFaceAt = now;
       onBlinkFrame(r.blink, now);
       watchMovement(r, now);

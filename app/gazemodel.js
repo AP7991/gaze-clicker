@@ -23,6 +23,16 @@ export function hitPoint(r, th) {
   return [t[0] + s * d[0], t[1] + s * d[1]];
 }
 
+// Same idea, but the direction comes from the pre-trained gaze AI (already includes head pose),
+// fine-tuned to you with gains/offsets plus a little help from the iris position.
+export function aiHitPoint(r, th) {
+  const t = [r.m[12], r.m[13], r.m[14]];
+  const Y = th[0] * r.ai[0] + th[2] + th[4] * r.ex, P = th[1] * r.ai[1] + th[3] + th[5] * r.ey;
+  const s = Math.abs(t[2]);
+  return [t[0] + s * Math.tan(clamp(Y, -1.2, 1.2)), t[1] + s * Math.tan(clamp(P, -1.2, 1.2))];
+}
+const HIT = { iris: hitPoint, ai: aiHitPoint };
+
 function solve(A, b) {
   const n = b.length;
   A = A.map(r => r.slice()); b = b.slice();
@@ -51,23 +61,23 @@ function lsq(rows, lam = 1e-6) {
 const dot = (c, z) => { let s = 0; for (let i = 0; i < z.length; i++) s += c[i] * z[i]; return s; };
 
 // affine per epoch from hit points
-function fitAffines(S, th) {
+function fitAffines(S, th, hit = hitPoint) {
   const byEp = new Map();
   for (const s of S) { if (!byEp.has(s.ep)) byEp.set(s.ep, []); byEp.get(s.ep).push(s); }
   const aff = {};
   for (const [ep, list] of byEp) {
     if (list.length < 25) continue;
-    const rows = list.map(s => { const p = hitPoint(s.r, th); return { z: [1, p[0], p[1]], x: s.x, y: s.y, w: s.w }; });
+    const rows = list.map(s => { const p = hit(s.r, th); return { z: [1, p[0], p[1]], x: s.x, y: s.y, w: s.w }; });
     aff[ep] = lsq(rows, 1e-6);
   }
   return aff;
 }
-function objective(S, th, cap) {
-  const aff = fitAffines(S, th);
+function objective(S, th, cap, hit = hitPoint) {
+  const aff = fitAffines(S, th, hit);
   let tot = 0, n = 0;
   for (const s of S) {
     const A = aff[s.ep]; if (!A) continue;
-    const p = hitPoint(s.r, th), z = [1, p[0], p[1]];
+    const p = hit(s.r, th), z = [1, p[0], p[1]];
     const e2 = (dot(A.cx, z) - s.x) ** 2 + (dot(A.cy, z) - s.y) ** 2;
     tot += s.w * Math.min(e2, cap * cap); n += s.w;
   }
@@ -112,28 +122,31 @@ function thin(S, max) {
   return out;
 }
 
-export function fitModel(samples, prev = null) {
-  const S = samples.filter(s => s.r && s.r.m);
+export function fitModel(samples, prev = null, src = "iris") {
+  const hit = HIT[src];
+  const S = samples.filter(s => s.r && s.r.m && (src !== "ai" || s.r.ai));
   if (S.length < 40) return null;
   const sub = thin(S, 900);
   const exs = S.map(s => s.r.ex).sort((a, b) => a - b), eys = S.map(s => s.r.ey).sort((a, b) => a - b);
   const ox = exs[exs.length >> 1], oy = eys[eys.length >> 1];
   const step = [1.2, 1.8, 0.03, 0.03, 0.3, 0.3];
-  const starts = prev ? [prev.th] : [];
-  for (const sx of [2.5, -2.5]) for (const sy of [4, -4]) starts.push([sx, sy, ox, oy, 0, 0]);
+  const starts = prev && prev.src === src && prev.th ? [prev.th] : [];
+  if (src === "ai") { for (const sx of [1, -1]) for (const sy of [1, -1]) starts.push([sx, sy, 0, 0, 0, 0]); }
+  else for (const sx of [2.5, -2.5]) for (const sy of [4, -4]) starts.push([sx, sy, ox, oy, 0, 0]);
+  if (src === "ai") step.splice(0, 6, 0.5, 0.5, 0.15, 0.15, 1, 1);
   let best = null;
   for (const x0 of starts) {
-    const r = nelderMead(th => objective(sub, th, 200), x0, step, prev && x0 === prev.th ? 160 : 220);
+    const r = nelderMead(th => objective(sub, th, 200, hit), x0, step, prev && x0 === prev.th ? 160 : 220);
     if (!best || r.f < best.f) best = r;
   }
   // refine on all samples
-  best = nelderMead(th => objective(S, th, 150), best.x, step.map(v => v * 0.2), 120);
+  best = nelderMead(th => objective(S, th, 150, hit), best.x, step.map(v => v * 0.2), 120);
   const th = best.x;
 
   let use = S;
-  let aff = fitAffines(use, th), res = null;
+  let aff = fitAffines(use, th, hit), res = null;
   for (let pass = 0; pass < 2; pass++) {
-    const geo = s => { const A = aff[s.ep]; if (!A) return null; const p = hitPoint(s.r, th), z = [1, p[0], p[1]]; return [dot(A.cx, z), dot(A.cy, z)]; };
+    const geo = s => { const A = aff[s.ep]; if (!A) return null; const p = hit(s.r, th), z = [1, p[0], p[1]]; return [dot(A.cx, z), dot(A.cy, z)]; };
     const rows = [];
     for (const s of use) { const g = geo(s); if (g) rows.push({ z: resFeat(s.r, th), x: s.x - g[0], y: s.y - g[1], w: s.w }); }
     if (rows.length < 40) return null;
@@ -148,20 +161,21 @@ export function fitModel(samples, prev = null) {
     res = { mu, sd, cx: L.cx, cy: L.cy };
     if (pass === 0) {
       // drop outliers (blinks, glances away) and refit
-      const M = { th, aff, res };
+      const M = { th, aff, res, src };
       const errs = use.map(s => { const p = predictWith(M, s.r, s.ep); return p ? Math.hypot(p[0] - s.x, p[1] - s.y) : 1e9; });
       const med = [...errs].sort((a, b) => a - b)[errs.length >> 1];
       const kept = use.filter((_, i) => errs[i] < 2.5 * med + 25);
-      if (kept.length > 40) { use = kept; aff = fitAffines(use, th); }
+      if (kept.length > 40) { use = kept; aff = fitAffines(use, th, hit); }
     }
   }
   const eps = Object.keys(aff).map(Number);
-  return { th, aff, res, ep: Math.max(...eps) };
+  return { th, aff, res, src, ep: Math.max(...eps) };
 }
 
 export function predictWith(M, r, ep = M.ep) {
   const A = M.aff[ep] ?? M.aff[M.ep]; if (!A) return null;
-  const p = hitPoint(r, M.th), z = [1, p[0], p[1]];
+  if (M.src === "ai" && !r.ai) return null;
+  const p = HIT[M.src || "iris"](r, M.th), z = [1, p[0], p[1]];
   let x = dot(A.cx, z), y = dot(A.cy, z);
   if (M.res) {
     const q = resFeat(r, M.th).map((v, i) => i ? (v - M.res.mu[i]) / M.res.sd[i] : 1);
@@ -173,7 +187,7 @@ export function predictWith(M, r, ep = M.ep) {
 
 // ---------- fallback: the learned model from the browser version (proven on your face) ----------
 // Both models are fitted; whichever predicts held-out calibration dots better is used.
-function legacyFeatures(r, off) {
+function legacyFeatures(r, off, useAI = false) {
   const m = r.m, f = [m[8], m[9], m[10]], ax = [m[0], m[1], m[2]], ay = [m[4], m[5], m[6]], t = [m[12], m[13], m[14]];
   const ex = r.ex - off.ex, ey = r.ey - off.ey;
   const h = (r.hL + r.hR) / 2, v = (r.vL + r.vR) / 2;
@@ -185,6 +199,7 @@ function legacyFeatures(r, off) {
     const s = Math.abs(t[2]) / Math.max(Math.abs(d[2]), 0.2);
     out.push(s * d[0], s * d[1]);
   }
+  if (useAI) { const [y, p] = r.ai; out.push(y, p, y * y, p * p, y * p, y * t[2], p * t[2]); }
   return out;
 }
 function legacyFitOnce(rows) {
@@ -197,21 +212,23 @@ function legacyFitOnce(rows) {
   return { mu, sd, cx: L.cx, cy: L.cy };
 }
 function legacyPredict(Lg, r) {
-  const f = legacyFeatures(r, Lg.off);
+  if (Lg.useAI && !r.ai) return null;
+  const f = legacyFeatures(r, Lg.off, Lg.useAI);
   const z = [1, ...f.map((v, i) => (v - Lg.mu[i]) / Lg.sd[i])];
   return [dot(Lg.cx, z), dot(Lg.cy, z)];
 }
-function fitLegacy(S) {
+function fitLegacy(S, useAI = false) {
+  if (useAI) S = S.filter(s => s.r.ai);
   if (S.length < 40) return null;
   const exs = S.map(s => s.r.ex).sort((a, b) => a - b), eys = S.map(s => s.r.ey).sort((a, b) => a - b);
   const off = { ex: exs[exs.length >> 1], ey: eys[eys.length >> 1] };
-  let rows = S.map(s => ({ f: legacyFeatures(s.r, off), x: s.x, y: s.y, w: s.w }));
+  let rows = S.map(s => ({ f: legacyFeatures(s.r, off, useAI), x: s.x, y: s.y, w: s.w }));
   let M = legacyFitOnce(rows);
   const err = rows.map(s => { const z = [1, ...s.f.map((v, i) => (v - M.mu[i]) / M.sd[i])]; return Math.hypot(dot(M.cx, z) - s.x, dot(M.cy, z) - s.y); });
   const med = [...err].sort((a, b) => a - b)[err.length >> 1];
   const kept = rows.filter((_, i) => err[i] < 2.5 * med + 25);
   if (kept.length > 40) M = legacyFitOnce(kept);
-  return { ...M, off };
+  return { ...M, off, useAI };
 }
 
 const finite = p => p && isFinite(p[0]) && isFinite(p[1]);
@@ -220,33 +237,59 @@ function heldOutError(predict, test) {
   return e.length ? e[e.length >> 1] : 1e9;
 }
 
-// Fit both, compare on calibration dots they didn't see, keep the better one.
-export function fitBest(samples, prev = null) {
+// Candidate models. "physics" ones handle head movement by geometry; "learned" ones are flexible.
+// The AI ones use the pre-trained gaze network's output (when it was running for most samples).
+const CANDIDATES = {
+  "eye physics":      { fit: (S, prev) => fitModel(S, prev, "iris"), pred: (M, r, ep) => predictWith(M, r, ep), physics: true },
+  "eye learned":      { fit: S => fitLegacy(S, false), pred: (M, r) => legacyPredict(M, r) },
+  "AI physics":       { fit: (S, prev) => fitModel(S, prev, "ai"), pred: (M, r, ep) => predictWith(M, r, ep), physics: true, ai: true },
+  "AI + eye learned": { fit: S => fitLegacy(S, true), pred: (M, r) => legacyPredict(M, r), ai: true }
+};
+
+// Fit every candidate on most calibration dots, test on dots they didn't see, keep the best.
+// select=false: just refit the previously chosen kind (fast, used while learning from clicks).
+export function fitBest(samples, prev = null, select = true) {
   const S = samples.filter(s => s.r && s.r.m);
   if (S.length < 40) return null;
-  const key = s => Math.round(s.x / 30) + "," + Math.round(s.y / 30);
-  const groups = [...new Set(S.map(key))];
-  let choice = "physics", scores = null;
-  if (groups.length >= 10) {
-    const test = new Set(groups.filter((_, i) => i % 5 === 2));
-    const tr = S.filter(s => !test.has(key(s))), te = S.filter(s => test.has(key(s)));
-    const P = fitModel(tr, null), L = fitLegacy(tr);
-    const eP = P ? heldOutError(s => predictWith(P, s.r, s.ep), te) : 1e9;
-    const eL = L ? heldOutError(s => legacyPredict(L, s.r), te) : 1e9;
-    scores = { physics: Math.round(eP), learned: Math.round(eL) };
-    if (eL < eP * 0.9) choice = "learned";        // prefer physics (handles head moves) unless clearly worse
+  const aiShare = S.filter(s => s.r.ai).length / S.length;
+  const names = Object.keys(CANDIDATES).filter(n => !CANDIDATES[n].ai || aiShare > 0.8);
+  let choice = prev && !select && prev.kind && names.includes(prev.kind) ? prev.kind : null, scores = prev?.scores || null;
+  if (!choice) {
+    const key = s => Math.round(s.x / 30) + "," + Math.round(s.y / 30);
+    const groups = [...new Set(S.map(key))];
+    if (groups.length >= 10) {
+      const test = new Set(groups.filter((_, i) => i % 5 === 2));
+      const tr = S.filter(s => !test.has(key(s))), te = S.filter(s => test.has(key(s)));
+      scores = {};
+      for (const n of names) {
+        const C = CANDIDATES[n], M = C.fit(tr, null);
+        scores[n] = M ? Math.round(heldOutError(s => C.pred(M, s.r, s.ep), te)) : 1e9;
+      }
+      const best = Math.min(...Object.values(scores));
+      // prefer a head-movement-proof (physics) model unless it's clearly worse
+      const phys = names.filter(n => CANDIDATES[n].physics).sort((a, b) => scores[a] - scores[b])[0];
+      choice = phys && scores[phys] <= best * 1.1 ? phys : names.find(n => scores[n] === best);
+    } else choice = "eye physics";
   }
-  let M = null;
-  if (choice === "physics") M = fitModel(S, prev && prev.kind === "physics" ? prev : null);
-  if (!M) { const L = fitLegacy(S); if (L) M = { kind: "learned", legacy: L, ep: 0, aff: {} }; }
-  else M.kind = "physics";
-  if (M) M.scores = scores;
-  return M;
+  const C = CANDIDATES[choice];
+  let inner = C.fit(S, prev?.kind === choice ? prev.inner : null);
+  if (!inner) { choice = "eye learned"; inner = CANDIDATES[choice].fit(S); }
+  if (!inner) return null;
+  // backup without the AI, for frames where the AI result isn't ready yet
+  let backup = null;
+  if (C.ai) {
+    const bn = scores && scores["eye physics"] <= (scores["eye learned"] ?? 1e9) * 1.1 ? "eye physics" : "eye learned";
+    const bm = CANDIDATES[bn].fit(S, prev?.backup?.kind === bn ? prev.backup.inner : null);
+    if (bm) backup = { kind: bn, inner: bm };
+  }
+  const eps = Object.keys(inner.aff || {}).map(Number);
+  return { kind: choice, inner, backup, scores, ep: eps.length ? Math.max(...eps) : 0 };
 }
 
 export function predictAny(M, r, ep) {
-  if (!M) return null;
-  const p = M.kind === "learned" ? legacyPredict(M.legacy, r) : predictWith(M, r, ep);
+  if (!M || !M.inner) return null;
+  let p = CANDIDATES[M.kind].pred(M.inner, r, ep);
+  if (!finite(p) && M.backup) p = CANDIDATES[M.backup.kind].pred(M.backup.inner, r, ep);
   return finite(p) ? p : null;
 }
 

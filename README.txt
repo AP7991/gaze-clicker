@@ -65,6 +65,13 @@ SAVING
   Calibration saves automatically: after calibrating, after every nudge, while it learns
   from your clicks, every 2 minutes, and when you quit. The previous copy is kept as a backup.
 
+GAZE AI
+  Gaze Clicker also runs a pre-trained gaze AI (MobileOne-S0 trained on the Gaze360 dataset,
+  MIT licence, github.com/yakhyo/gaze-estimation) on your face, using your graphics card when possible.
+  Every calibration trains four models on your eyes (eye physics, eye learned, AI physics,
+  AI + eye learned), tests them on dots they didn't see, and keeps the most accurate one.
+  The result, with each model's test error, is shown in the control panel after calibrating.
+
 NOTES
   - Works on your main monitor.
   - Everything runs on your computer. No video is saved or sent anywhere.

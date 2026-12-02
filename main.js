@@ -134,6 +134,7 @@ function registerProtocol() {
     const rel = decodeURIComponent(u.pathname).replace(/^\/+/, "");
     const root = rel.startsWith("node_modules/") ? __dirname : path.join(__dirname, "app");
     const file = path.normalize(path.join(root, rel));
+    if (process.env.GAZE_DEBUG && /vendor|\.onnx|\.wasm/.test(rel)) console.log("[serve]", rel);
     if (!file.startsWith(__dirname)) return new Response("Forbidden", { status: 403 });
     try {
       const body = fs.readFileSync(file);

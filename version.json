@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "files": [
     "package.json",
     "package-lock.json",
@@ -16,6 +16,12 @@
     "assets/icon.ico",
     "app/gazemodel.js",
     "app/fitworker.js",
-    "app/panel.html"
+    "app/panel.html",
+    "app/gazeai.worker.js",
+    "app/ai/mobileone_s0_gaze.onnx",
+    "app/ai/LICENSE-gaze-estimation",
+    "app/vendor/ort/ort.webgpu.min.mjs",
+    "app/vendor/ort/ort-wasm-simd-threaded.asyncify.mjs",
+    "app/vendor/ort/ort-wasm-simd-threaded.asyncify.wasm"
   ]
 }
