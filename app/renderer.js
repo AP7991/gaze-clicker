@@ -1,6 +1,6 @@
 // Gaze Clicker overlay — camera, eye tracking, calibration, blink detection, zoom-to-click.
 // Tracking, calibration and double-blink code is the same as the browser version you tuned.
-import { FaceLandmarker, FilesetResolver } from "/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
+import { FaceLandmarker, HandLandmarker, FilesetResolver } from "/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
 import { predictAny, poseOf } from "./gazemodel.js";
 
 const G = window.gaze;
@@ -33,6 +33,58 @@ async function initModel() {
   const path = (await fetch(local).then(r => r.ok).catch(() => false)) ? local : remote;
   try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("GPU", path)); }
   catch { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("CPU", path)); }
+}
+
+// ---------- clicking with a raised finger ----------
+// MediaPipe hand tracking on the same camera. ONE finger up (index, like pointing up) = click where you're
+// looking. Fist, open hand or no hand = nothing. Lower your finger to click again.
+const hand = { lm: null, ready: false, raisedSince: 0, armed: true, downSince: 0, lastRun: 0, seen: 0, testHit: 0, gazeAt: null };
+async function initHands() {
+  try {
+    const local = await G.handModel();                          // downloaded once into the app folder
+    const fileset = await FilesetResolver.forVisionTasks("/node_modules/@mediapipe/tasks-vision/wasm");
+    const path = local ? "/models/hand_landmarker.task" : "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+    const opts = d => ({ baseOptions: { modelAssetPath: path, delegate: d }, runningMode: "VIDEO", numHands: 2,
+                         minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+    try { hand.lm = await HandLandmarker.createFromOptions(fileset, opts("GPU")); }
+    catch { hand.lm = await HandLandmarker.createFromOptions(fileset, opts("CPU")); }
+    hand.ready = true; console.log("finger clicking ready");
+  } catch (e) { console.log("finger clicking unavailable:", e?.message || e); }
+}
+// a finger counts as up when its tip is clearly further from the wrist than its middle joint
+function fingersUp(P) {
+  const d = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y);
+  const up = [[8, 6], [12, 10], [16, 14], [20, 18]].map(([tip, pip]) => d(tip, 0) > d(pip, 0) * 1.12 && d(tip, 0) > d(tip - 3, 0) * 1.25);
+  return up;
+}
+function oneFinger(P) { const u = fingersUp(P); return u.filter(Boolean).length === 1; }
+function handFrame(now) {
+  if (!hand.ready || now - hand.lastRun < 50) return;           // ~20 checks a second is plenty
+  hand.lastRun = now;
+  let res; try { res = hand.lm.detectForVideo(video, now); } catch { return; }
+  const raised = (res.landmarks || []).some(oneFinger);
+  if (res.landmarks?.length) hand.seen = now;
+  if (raised) {
+    if (!hand.raisedSince) { hand.raisedSince = now; hand.gazeAt = holdPoint(now - 60); }
+    if (hand.armed && now - hand.raisedSince > 120) {             // held briefly = deliberate
+      hand.armed = false; hand.testHit = now;
+      fingerClick(hand.gazeAt || { ...gaze });
+    }
+    hand.downSince = 0;
+  } else {
+    hand.raisedSince = 0;
+    if (!hand.downSince) hand.downSince = now;
+    if (now - hand.downSince > 250) hand.armed = true;            // finger down again → ready for the next click
+  }
+}
+function fingerClick(p) {
+  if (!settings.fingerClick || paused || calibrating || TR.on || !model) return;
+  onGestureClick({ ...p });
+}
+setInterval(() => clickingIndicator(), 1000);
+function clickingIndicator() {
+  const off = !settings.fingerClick && model && !calibrating && !TR.on && !paused;
+  $("clickOff").style.display = off ? "block" : "none";
 }
 
 // ---------- pre-trained gaze AI (runs in a background worker on a crop of your face) ----------
@@ -195,10 +247,7 @@ function onBlinkFrame(b, t) {
       const win = settings.win;
       if (dur > B.minDur && dur < B.maxDur) {
         blinks = blinks.filter(x => t - x < win); blinks.push(t);
-        if (blinks.length >= 2 && BT.on) { BT.liveHits.push(t); blinks = []; }
-        else if (blinks.length >= 2 && t > cooldownUntil && !calibrating && model && !paused && !TR.on) {
-          const p = hold || gaze; onDoubleBlink({ ...p }); blinks = []; cooldownUntil = t + 900;
-        } else settleUntil = Math.max(settleUntil, t + win * 0.6); // keep the dot parked for the 2nd blink
+        if (blinks.length >= 2) blinks = [];   // blinks no longer click — a raised finger does else settleUntil = Math.max(settleUntil, t + win * 0.6); // keep the dot parked for the 2nd blink
       } else blinks = [];
     } else if (t - closedAt > 1500) { phase = "open"; settleUntil = t + 300; blinks = []; }
   }
@@ -240,7 +289,7 @@ async function openZoom(p) {
   G.zoomOpen(true);
   clearTimeout(zoomTimer); zoomTimer = setTimeout(closeZoom, 9000);
 }
-async function onDoubleBlink(p) {
+async function onGestureClick(p) {
   if (paused || TR.on) return;
   if (zoom) {
     const z = zoom;
@@ -388,61 +437,31 @@ async function stepRecentre() {
   }
 }
 
-// Double-blink: records 5 double-blinks and sets the thresholds, blink length and gap to match you
-async function stepBlink(label) {
+// Finger: make sure the camera can see a raised finger (this is how you click now)
+async function stepFinger(label) {
   cDot.className = "c"; place(.5, .5);
-  await say(`${label} — teach it your double‑blink. Each time the dot turns black, look at it and double‑blink the way you’ll do it to click.`, 4500);
-  const spots = [[.3, .35], [.7, .35], [.5, .5], [.3, .65], [.7, .65]];
-  const trials = [];
-  for (let i = 0; i < spots.length; i++) {
-    place(...spots[i]); cDot.className = "c"; await waitForFace(); hint.textContent = "Get ready…"; await wait(1100);
-    cDot.style.setProperty("background", "#16181c");
-    hint.textContent = `Double‑blink now (${i + 1} of ${spots.length})`;
-    blinkRec = []; await wait(2400);
-    trials.push(blinkRec); blinkRec = null;
-    cDot.style.removeProperty("background"); hint.textContent = "";
-  }
-  const durs = [], gaps = [], depths = [], bases = [];
-  for (const tr of trials) {
-    if (tr.length < 10) continue;
-    const vals = tr.map(p => p[1]).sort((a, b) => a - b);
-    const b0 = vals[Math.floor(vals.length * 0.2)], pk = vals[vals.length - 1];
-    if (pk - b0 < 0.18) continue;
-    const mid = b0 + 0.5 * (pk - b0), segs = []; let st = null;
-    for (const [t, b] of tr) {
-      if (b > mid && st === null) st = t;
-      else if (b <= mid && st !== null) { segs.push([st, t]); st = null; }
-    }
-    if (segs.length < 2) continue;
-    depths.push(pk - b0); bases.push(b0);
-    durs.push(segs[0][1] - segs[0][0], segs[1][1] - segs[1][0]);
-    gaps.push(segs[1][1] - segs[0][1]);
-  }
-  if (depths.length >= 2) {
-    const depth = median(depths);
-    B.close = clamp(depth * 0.5, 0.15, 0.5);
-    B.onset = B.close * 0.4;
-    B.reopen = B.close * 0.45;
-    B.minDur = clamp(Math.min(...durs) * 0.4, 20, 80);
-    B.maxDur = clamp(Math.max(...durs) * 1.8, 250, 800);
-    base = median(bases);
-    const w = clamp(Math.round((Math.max(...gaps) * 1.5 + 150) / 50) * 50, 400, 1200);
-    settings = await G.setSettings({ win: w });
-  }
-  return depths.length;
+  if (!hand.ready) { await say(`${label} — getting finger detection ready…`, 1500); if (!hand.ready) return false; }
+  msg.textContent = `${label} — raise ONE finger (like pointing up) beside your face, where the camera can see it. Then put it down again.`;
+  msg.style.display = "block";
+  const t0 = performance.now(); let seen = false;
+  hand.testHit = 0;
+  while (performance.now() - t0 < 15000) { await wait(100); if (hand.testHit) { seen = true; break; } }
+  msg.textContent = seen ? "Got it — that’s how you click: look at something, raise one finger." : "Couldn’t see a raised finger — you can try again later with Finger click.";
+  await wait(2200); msg.style.display = "none";
+  return seen;
 }
 
 // What each recalibration option runs
 const CAL_KINDS = {
-  full: "Full calibration", eyes: "Eyes", head: "Head movement", blink: "Double‑blink", check: "Accuracy check", recentre: "Quick re‑centre"
+  full: "Full calibration", eyes: "Eyes", head: "Head movement", finger: "Finger click", check: "Accuracy check", recentre: "Quick re‑centre"
 };
 async function calibrate(kind = "full") {
   if (calibrating) return;
-  if (kind !== "full" && kind !== "blink" && !model) kind = "full";
+  if (kind !== "full" && kind !== "finger" && !model) kind = "full";
   calibrating = true; G.state({ calibrating: true, paused, ready: !!model });
   closeZoom(); dot.style.display = "none";
   cal.style.display = "block"; hint.textContent = ""; cDot.className = "c"; place(.5, .5);
-  let err = null, nBlinks = null, ok = true;
+  let err = null, nBlinks = null, ok = true, fingerOk = null;
   faceInd.style.display = "block";
   try {
     cDot.style.display = "none";
@@ -463,18 +482,18 @@ async function calibrate(kind = "full") {
       msg.textContent = "Training on your eyes…"; msg.style.display = "block";
       ok = !!(await fitAsync());
       msg.style.display = "none";
-      if (ok) { nBlinks = await stepBlink("Step 3 of 4"); err = await stepCheck("Step 4 of 4"); }
+      if (ok) { fingerOk = await stepFinger("Step 3 of 4"); err = await stepCheck("Step 4 of 4"); }
     } else if (kind === "eyes") { await stepEyes("Eyes"); ok = !!(await fitAsync()); if (ok) err = await stepCheck("Then"); }
     else if (kind === "head") { await stepHead("Head movement"); ok = !!(await fitAsync()); if (ok) err = await stepCheck("Then"); }
     else if (kind === "recentre") { await stepRecentre(); ok = !!(await fitAsync()); }
-    else if (kind === "blink") { nBlinks = await stepBlink("Double‑blink"); }
+    else if (kind === "finger") { fingerOk = await stepFinger("Finger click"); }
     else if (kind === "check") { err = await stepCheck("Accuracy check"); }
     if (ok && kind !== "blink") await fitAsync();
   } finally {
     cal.style.display = "none"; hint.textContent = ""; calibrating = false; faceInd.style.display = "none";
     calPose = null;
   }
-  if (!ok || (!model && kind !== "blink")) {
+  if (!ok || (!model && kind !== "finger")) {
     setStatus("Couldn’t see your eyes clearly. Improve the lighting and try Full calibration again.");
   } else {
     if (model) revealDot();
@@ -482,7 +501,7 @@ async function calibrate(kind = "full") {
     if (err !== null) parts.push(`typical error ${err}px (${Math.round(100 * err / Math.hypot(innerWidth, innerHeight))}% of screen)`);
     if (model?.kind) parts.push(`using ${model.kind}` + (model.scores ? ` [test errors: ${Object.entries(model.scores).map(([k, v]) => `${k} ${v}px`).join(", ")}]` : "") +
       (ai.ready ? ` · gaze AI on ${ai.backend}, ${Math.round(ai.ms)}ms` : " · gaze AI not running"));
-    if (nBlinks !== null) parts.push(nBlinks >= 2 ? `double‑blink learned (${nBlinks}/5)` : "double‑blink not picked up — try Double‑blink again, a bit firmer");
+    if (fingerOk !== null) parts.push(fingerOk ? "finger click works" : (hand.ready ? "couldn’t see your raised finger — raise it beside your face where the camera can see it" : "finger detection is still downloading — try Finger click in a minute"));
     setStatus(parts.join(" · ") + ".");
     saveCal();
   }
@@ -524,20 +543,14 @@ function watchMovement(r, now) {
 // click are labelled with the target's exact position. Each target is scored BEFORE it's learned from,
 // so the accuracy shown is honest. Runs until you press Esc or Stop.
 const TR = { on: false, started: false, n: 0, total: 0, target: null, shownAt: 0, frames: [], errs: [], spark: [],
-             cells: null, sinceFit: 0, fitBusy: false, firstErr: null, promptTimer: 0, region: null, down: null };
-const T_COLS = 8, T_ROWS = 5;
+             cells: null, sinceFit: 0, fitBusy: false, firstErr: null, promptTimer: 0, sel: new Set(), down: null };
+const T_COLS = 10, T_ROWS = 10;   // 100 blocks
 const POSTURES = ["Sit back a little further from the screen", "Lean in a little closer", "Sit normally again",
                   "Move your head a little to the left", "Move your head a little to the right", "Sit normally again",
                   "Tilt your head slightly while you keep going", "Sit normally again"];
 function trainCells() {
-  if (!TR.cells) TR.cells = Array.from({ length: T_COLS * T_ROWS }, () => ({ n: 0, err: 120 }));
+  if (!TR.cells || TR.cells.length !== T_COLS * T_ROWS) TR.cells = Array.from({ length: T_COLS * T_ROWS }, () => ({ n: 0, err: 120 }));
   return TR.cells;
-}
-function inPoly(x, y, P) {
-  let c = false;
-  for (let i = 0, j = P.length - 1; i < P.length; j = i++)
-    if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c;
-  return c;
 }
 function cellOf(x, y) {
   const W = innerWidth, H = innerHeight;
@@ -546,13 +559,15 @@ function cellOf(x, y) {
 function pickTarget() {
   const W = innerWidth, H = innerHeight, E = 18;   // keep the whole target on screen
   const clear = (x, y) => !(y < 75 && Math.abs(x - W / 2) < 340);
-  // focus area drawn by you: targets only inside it
-  if (TR.region) {
-    const R = TR.region, xs = R.map(p => p[0]), ys = R.map(p => p[1]);
-    const x0 = Math.max(E, Math.min(...xs)), x1 = Math.min(W - E, Math.max(...xs)), y0 = Math.max(E, Math.min(...ys)), y1 = Math.min(H - E, Math.max(...ys));
-    for (let k = 0; k < 300; k++) {
-      const x = x0 + Math.random() * (x1 - x0), y = y0 + Math.random() * (y1 - y0);
-      if (inPoly(x, y, R) && clear(x, y)) return { x, y, cell: cellOf(x, y) };
+  // blocks you picked: targets only inside them (weakest blocks more often)
+  if (TR.sel.size) {
+    const cells = trainCells(), list = [...TR.sel];
+    for (let k = 0; k < 40; k++) {
+      let best = list[0], bs = -1;
+      for (const i of list) { const c = cells[i], sc = (1 + c.err / 80) / (1 + c.n / 6) + Math.random() * 0.6; if (sc > bs) { bs = sc; best = i; } }
+      const bx = best % T_COLS, by = Math.floor(best / T_COLS);
+      const x = clamp((bx + Math.random()) * W / T_COLS, E, W - E), y = clamp((by + Math.random()) * H / T_ROWS, E, H - E);
+      if (clear(x, y)) return { x, y, cell: best };
     }
   }
   // 18% of targets hug the very edges and corners (taskbar, window edges)
@@ -568,9 +583,7 @@ function pickTarget() {
   let best = 0, bs = -1;
   cells.forEach((c, i) => { const sc = (1 + c.err / 80) / (1 + c.n / 4) + Math.random() * 0.35; if (sc > bs) { bs = sc; best = i; } });
   const cx = best % T_COLS, cy = Math.floor(best / T_COLS);
-  const mx = 0.02 * W, my = 0.03 * H;
-  const cw = (W - 2 * mx) / T_COLS, ch = (H - 2 * my) / T_ROWS;
-  let x = mx + (cx + Math.random()) * cw, y = my + (cy + Math.random()) * ch;
+  let x = (cx + Math.random()) * W / T_COLS, y = (cy + Math.random()) * H / T_ROWS;
   if (!clear(x, y)) y = 80 + Math.random() * 40;
   return { x: clamp(x, E, W - E), y: clamp(y, E, H - E), cell: best };
 }
@@ -591,7 +604,8 @@ function trainStats() {
   $("tStats").innerHTML = "";
   const parts = [`${TR.n} this session · ${TR.total} total`, cur === null ? "accuracy: measuring…" : `accuracy now ${cur}px (${pct(cur)}% of screen)`];
   if (TR.firstErr !== null && cur !== null) parts.push(`first ever ${TR.firstErr}px`);
-  $("tRegion").style.display = TR.region ? "inline-block" : "none";
+  $("tRegion").style.display = TR.sel.size ? "inline-block" : "none";
+  drawGrid();
   $("tStats").textContent = parts.join(" · ");
   // sparkline of accuracy (lower is better)
   const c = $("tSpark"), g = c.getContext("2d"); g.clearRect(0, 0, c.width, c.height);
@@ -607,13 +621,13 @@ async function trainRefit(select) {
   try { trimSamples(); await fitAsync(select); } finally { TR.fitBusy = false; }
 }
 function startTraining() {
-  if (TR.on || BT.on) return;
+  if (TR.on) return;
   if (calibrating || paused) { toast(paused ? "Resume first (Ctrl+Alt+P)." : "Finish calibrating first."); return; }
   if (!model) { toast("Do a Full calibration first, then train."); return; }
   closeZoom();
   Object.assign(TR, { on: true, started: false, n: 0, frames: [], errs: [], sinceFit: 0, down: null });   // total, map, history and focus area carry on
   $("train").style.display = "block"; $("tHelp").style.display = "block"; $("tTarget").style.display = "none";
-  drawRegion();
+  drawGrid();
   dot.style.display = "none";
   G.training(true); G.state({ calibrating, paused, ready: !!model, training: true });
   trainStats();
@@ -632,37 +646,45 @@ async function stopTraining() {
   setStatus(`Training saved: ${TR.n} targets this session, ${TR.total} in total` + (last.length ? ` · accuracy ${TR.firstErr}px (first ever) → ${Math.round(median(last))}px now` : "") + ` · using ${model?.kind}${sc}`);
 }
 $("tStop").addEventListener("mousedown", e => { e.stopPropagation(); stopTraining(); });
-$("tRegion").addEventListener("mousedown", e => { e.stopPropagation(); TR.region = null; drawRegion(); trainStats(); trainPrompt("Targets anywhere on the screen again", 2500); });
-const tDraw = $("tDraw");
-function drawRegion(live) {
-  tDraw.width = innerWidth; tDraw.height = innerHeight;
-  const g = tDraw.getContext("2d"); g.clearRect(0, 0, tDraw.width, tDraw.height);
-  const P = live || TR.region; if (!P || P.length < 2) return;
-  g.beginPath(); P.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
-  if (!live) { g.closePath(); g.fillStyle = "#e5192b14"; g.fill(); }
-  g.setLineDash(live ? [] : [10, 8]); g.lineWidth = 3; g.strokeStyle = "#e5192b"; g.stroke();
+$("tRegion").addEventListener("mousedown", e => { e.stopPropagation(); TR.sel.clear(); trainStats(); trainPrompt("Targets anywhere on the screen again", 2500); if (TR.started) showTarget(); });
+// 10×10 blocks: colour = how accurate each block is (green good → red bad), outlined = picked for training
+const tGrid = $("tGrid");
+function drawGrid() {
+  const W = innerWidth, H = innerHeight;
+  if (tGrid.width !== W || tGrid.height !== H) { tGrid.width = W; tGrid.height = H; }
+  const g = tGrid.getContext("2d"); g.clearRect(0, 0, W, H);
+  const cells = trainCells(), bw = W / T_COLS, bh = H / T_ROWS;
+  for (let i = 0; i < cells.length; i++) {
+    const x = (i % T_COLS) * bw, y = Math.floor(i / T_COLS) * bh, c = cells[i];
+    if (c.n > 0) {
+      const q = clamp((c.err - 40) / 160, 0, 1);                    // 40px or better = green, 200px+ = red
+      g.fillStyle = `hsla(${Math.round(130 - 130 * q)}, 70%, 50%, 0.13)`; g.fillRect(x, y, bw, bh);
+    }
+    if (TR.sel.has(i)) { g.fillStyle = "#e5192b1f"; g.fillRect(x, y, bw, bh); g.strokeStyle = "#e5192b"; g.lineWidth = 3; g.strokeRect(x + 1.5, y + 1.5, bw - 3, bh - 3); }
+    else { g.strokeStyle = "#16181c14"; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, bw, bh); }
+  }
 }
+// clicking the target trains; clicking / dragging anywhere else picks or un-picks blocks
 $("train").addEventListener("mousedown", e => {
   if (!TR.on || e.button !== 0) return;
-  TR.down = { x: e.clientX, y: e.clientY, t: performance.now(), path: [[e.clientX, e.clientY]], drawing: false };
+  const onTarget = TR.started && TR.target && Math.hypot(e.clientX - TR.target.x, e.clientY - TR.target.y) <= 34;
+  if (!TR.started || onTarget) { TR.down = { target: true, x: e.clientX, y: e.clientY, t: performance.now() }; return; }
+  const i = cellOf(e.clientX, e.clientY), add = !TR.sel.has(i);
+  TR.down = { target: false, add };
+  add ? TR.sel.add(i) : TR.sel.delete(i); drawGrid(); trainStats();
 });
 $("train").addEventListener("mousemove", e => {
-  const D = TR.down; if (!TR.on || !D) return;
-  if (!D.drawing && Math.hypot(e.clientX - D.x, e.clientY - D.y) > 18) D.drawing = true;
-  if (D.drawing) { D.path.push([e.clientX, e.clientY]); drawRegion(D.path); }
+  const D = TR.down; if (!TR.on || !D || D.target) return;
+  const i = cellOf(e.clientX, e.clientY);
+  if (D.add ? !TR.sel.has(i) : TR.sel.has(i)) { D.add ? TR.sel.add(i) : TR.sel.delete(i); drawGrid(); }
 });
 $("train").addEventListener("mouseup", e => {
   const D = TR.down; TR.down = null;
   if (!TR.on || !D || e.button !== 0) return;
-  if (D.drawing) {
-    const xs = D.path.map(p => p[0]), ys = D.path.map(p => p[1]);
-    if (D.path.length > 8 && Math.max(...xs) - Math.min(...xs) > 50 && Math.max(...ys) - Math.min(...ys) > 30) {
-      TR.region = D.path; trainPrompt("Focus area set — targets will appear inside it. “Whole screen” undoes it.", 3500);
-      if (TR.started) showTarget();
-    }
-    drawRegion(); trainStats(); return;
-  }
-  trainClick(D.x, D.y, D.t);
+  if (D.target) { trainClick(D.x, D.y, D.t); return; }
+  trainStats();
+  if (TR.started && TR.target && TR.sel.size && !TR.sel.has(TR.target.cell)) showTarget();
+  trainPrompt(TR.sel.size ? `Training ${TR.sel.size} block${TR.sel.size > 1 ? "s" : ""} — targets only appear there. “Whole screen” undoes it.` : "Targets anywhere on the screen again", 3000);
 });
 function trainClick(cx, cy, now) {
   if (!TR.started) { TR.started = true; $("tHelp").style.display = "none"; $("tTarget").style.display = "block"; showTarget(); return; }
@@ -695,116 +717,6 @@ function trainClick(cx, cy, now) {
   showTarget();
 }
 
-// ---------- endless double-blink training ----------
-// Alternates "double-blink now" with "blink once normally" / "just relax", records your eyelid signal,
-// and tunes the detector so it catches your double-blinks but ignores ordinary blinks.
-// Live ✓/✗ after every try. Runs until you stop; every recording is kept for next time.
-const BT = { on: false, traces: [], liveHits: [], results: [], k: 0 };
-function simDetect(tr, P, win, startT) {
-  let base = median(tr.slice(0, 8).map(p => p[1])), prev = tr[0][1], phase = "open", onsetAt = 0, closedAt = 0, settle = 0, bl = [], hits = 0;
-  for (const [t, b] of tr) {
-    const rel = b - base, rising = b - prev; prev = b;
-    if (phase === "open") {
-      if (rel > P.onset && (rising > 0.05 || rel > P.close * 0.85)) { phase = "closing"; onsetAt = t; }
-      else if (t >= settle) { base += 0.04 * (b - base); base = Math.min(base, 0.55); }
-    } else if (phase === "closing") {
-      if (rel > P.close) { phase = "closed"; closedAt = t; }
-      else if (rel < P.onset * 0.6 || t - onsetAt > 300) { phase = "open"; settle = t + 120; }
-    } else {
-      if (rel < P.reopen) {
-        phase = "open"; settle = t + 260;
-        const dur = t - closedAt;
-        if (dur > P.minDur && dur < P.maxDur) {
-          bl = bl.filter(x => t - x < win); bl.push(t);
-          if (bl.length >= 2) { if (t >= startT) hits++; bl = []; } else settle = Math.max(settle, t + win * 0.6);
-        } else bl = [];
-      } else if (t - closedAt > 1500) { phase = "open"; settle = t + 300; bl = []; }
-    }
-  }
-  return hits;
-}
-function judge(x, P, win) { const h = simDetect(x.tr, P, win, x.start); return x.type === "pos" ? h > 0 : h === 0; }
-function tuneBlink() {
-  const pos = BT.traces.filter(x => x.type === "pos"), neg = BT.traces.filter(x => x.type === "neg");
-  if (pos.length < 3) return null;
-  const depth = median(pos.map(x => { const v = x.tr.map(p => p[1]).sort((a, b) => a - b); return v[v.length - 1] - v[Math.floor(v.length * 0.2)]; }));
-  let best = null;
-  for (const f of [0.3, 0.4, 0.5, 0.6, 0.7]) for (const maxDur of [250, 350, 450, 600, 800]) for (const minDur of [15, 30, 60]) for (let win = 400; win <= 1200; win += 100) {
-    const close = clamp(depth * f, 0.08, 0.6), P = { close, onset: close * 0.4, reopen: close * 0.45, minDur, maxDur };
-    const tp = pos.filter(x => judge(x, P, win)).length / pos.length;
-    const fp = neg.length ? neg.filter(x => !judge(x, P, win)).length / neg.length : 0;
-    const score = tp - 1.5 * fp - win / 20000 - Math.abs(f - 0.5) / 50;
-    if (!best || score > best.score) best = { score, P, win, tp, fp };
-  }
-  return best;
-}
-function btStats() {
-  const pos = BT.traces.filter(x => x.type === "pos"), neg = BT.traces.filter(x => x.type === "neg");
-  const P = { ...B }, win = settings.win;
-  const tp = pos.filter(x => judge(x, P, win)).length, fp = neg.filter(x => !judge(x, P, win)).length;
-  $("btStats").textContent = `With current settings: catches ${tp}/${pos.length} double‑blinks · ${fp}/${neg.length} accidental clicks from normal blinks · ${BT.traces.length} recordings saved`;
-}
-function btChip(ok, label) {
-  const c = document.createElement("span"); c.className = ok ? "ok" : "bad"; c.textContent = (ok ? "✓ " : "✗ ") + label;
-  const row = $("btChips"); row.appendChild(c); while (row.children.length > 12) row.firstChild.remove();
-}
-const BT_STEPS = [
-  { type: "pos", text: "Double‑blink now", sub: "the way you’ll do it to click" },
-  { type: "pos", text: "Double‑blink now", sub: "" },
-  { type: "neg", text: "Blink once, normally", sub: "this one should NOT click" },
-  { type: "pos", text: "Double‑blink now", sub: "" },
-  { type: "neg", text: "Just relax and look at the dot", sub: "blink naturally if you need to" },
-  { type: "pos", text: "Double‑blink now", sub: "a bit faster this time" },
-  { type: "neg", text: "Blink once, normally", sub: "" },
-  { type: "pos", text: "Double‑blink now", sub: "a bit slower this time" }
-];
-async function startBlinkTraining() {
-  if (BT.on || TR.on) return;
-  if (calibrating || paused) { toast(paused ? "Resume first (Ctrl+Alt+P)." : "Finish calibrating first."); return; }
-  BT.on = true; closeZoom(); dot.style.display = "none";
-  $("bt").style.display = "block"; $("btChips").innerHTML = "";
-  G.training(true); G.state({ calibrating, paused, ready: !!model, training: true });
-  btStats();
-  while (BT.on) {
-    const step = BT_STEPS[BT.k++ % BT_STEPS.length];
-    $("btDot").className = "wait"; $("btText").textContent = "Get ready…"; $("btSub").textContent = step.text;
-    blinkRec = [];
-    const t0 = performance.now();
-    while (BT.on && performance.now() - t0 < 1300) await wait(50);
-    if (!BT.on) break;
-    if (!faceVisible()) { $("btText").textContent = "Can’t see your face — look at the screen"; await waitForFace(); continue; }
-    const start = performance.now(); BT.liveHits = [];
-    $("btDot").className = "go"; $("btText").textContent = step.text; $("btSub").textContent = step.sub;
-    while (BT.on && performance.now() - start < 2600) await wait(50);
-    const tr = blinkRec.map(([t, b]) => [Math.round(t), +b.toFixed(4)]); blinkRec = null;
-    if (!BT.on || tr.length < 15) continue;
-    const x = { type: step.type, tr, start: Math.round(start) };
-    BT.traces.push(x); if (BT.traces.length > 150) BT.traces.shift();
-    const live = BT.liveHits.length > 0, ok = step.type === "pos" ? live : !live;
-    btChip(ok, step.type === "pos" ? (live ? "clicked" : "missed") : (live ? "clicked by mistake" : "ignored"));
-    if (BT.traces.length % 4 === 0) {
-      const t = tuneBlink();
-      if (t) { Object.assign(B, t.P); settings = await G.setSettings({ win: t.win }); }
-      saveCalSoon(300);
-    }
-    btStats();
-  }
-}
-async function stopBlinkTraining() {
-  if (!BT.on) return;
-  BT.on = false; blinkRec = null;
-  const t = tuneBlink();
-  if (t) { Object.assign(B, t.P); settings = await G.setSettings({ win: t.win }); }
-  $("bt").style.display = "none";
-  G.training(false); G.state({ calibrating, paused, ready: !!model, training: false });
-  saveCal();
-  if (model) revealDot();
-  const pos = BT.traces.filter(x => x.type === "pos").length, neg = BT.traces.filter(x => x.type === "neg").length;
-  setStatus(t ? `Double‑blink tuned on ${pos + neg} recordings: catches ${Math.round(t.tp * 100)}% of double‑blinks, ${Math.round(t.fp * 100)}% accidental clicks from normal blinks.`
-              : "Double‑blink training stopped — do a few more double‑blinks next time so it can tune.");
-}
-$("btStop").addEventListener("mousedown", e => { e.stopPropagation(); stopBlinkTraining(); });
-
 // ---------- save / load calibration ----------
 let saveTimer = 0;
 setInterval(() => { if (model && !calibrating) saveCal(); }, 120000);
@@ -814,8 +726,7 @@ function saveCal() {
   const W = innerWidth, H = innerHeight;
   const data = {
     v: 2, epoch, B: { ...B }, base,
-    training: { total: TR.total, cells: TR.cells, spark: TR.spark, firstErr: TR.firstErr, region: TR.region },
-    blinkTraces: BT.traces.slice(-150),
+    training: { total: TR.total, cells: TR.cells, spark: TR.spark, firstErr: TR.firstErr, sel: [...TR.sel] },
     samples: samples.map(s => ({ r: s.r, x: s.x / W, y: s.y / H, w: s.w, ep: s.ep, kind: s.kind })),
     corrections: corrections.map(c => ({ x: c.x / W, y: c.y / H, dx: c.dx / W, dy: c.dy / H }))
   };
@@ -833,8 +744,7 @@ async function loadCalFrom(getter) {
     if (typeof d.base === "number") base = d.base;
     epoch = d.epoch || 0;
     if (d.training) Object.assign(TR, { total: d.training.total || 0, cells: d.training.cells || null, spark: d.training.spark || [],
-                                        firstErr: d.training.firstErr ?? null, region: d.training.region || null });
-    if (Array.isArray(d.blinkTraces)) BT.traces = d.blinkTraces;
+                                        firstErr: d.training.firstErr ?? null, sel: new Set(d.training.sel || []) });
     samples = d.samples.map(s => ({ r: s.r, x: s.x * W, y: s.y * H, w: s.w || 1, ep: s.ep ?? 0, kind: s.kind || "grid" }));
     corrections = (d.corrections || []).map(c => ({ x: c.x * W, y: c.y * H, dx: c.dx * W, dy: c.dy * H }));
     await fitAsync();
@@ -872,6 +782,7 @@ function loop() {
       if (blinkRec) blinkRec.push([now, r.blink]);
       const fz = frozen(now);
       if (collecting && !fz) collecting.push(r);
+      handFrame(now);
       if (TR.on) { TR.frames.push({ r, t: now, fz }); while (TR.frames.length && now - TR.frames[0].t > 2500) TR.frames.shift(); }
       if (model && !calibrating && !TR.on) {
         if (!fz) {
@@ -937,7 +848,7 @@ G.on("hotkey", async k => {
     else { try { await startCamera(); setStatus("Resumed."); } catch { paused = true; G.paused(true); setStatus("Camera didn’t start — close other camera apps and press Ctrl+Alt+P."); } }
     showCam(); return;
   }
-  const CAL = { recalibrate: "full", "cal-full": "full", "cal-eyes": "eyes", "cal-head": "head", "cal-blink": "blink", "cal-check": "check", recentre: "recentre" };
+  const CAL = { recalibrate: "full", "cal-full": "full", "cal-eyes": "eyes", "cal-head": "head", "cal-finger": "finger", "cal-check": "check", recentre: "recentre" };
   if (CAL[k]) {
     if (calibrating) return;
     if (TR.on) await stopTraining();
@@ -945,16 +856,16 @@ G.on("hotkey", async k => {
     await calibrate(CAL[k]); showCam(); return;
   }
   if (k === "train") { TR.on ? stopTraining() : startTraining(); return; }
-  if (k === "stop-training") { BT.on ? stopBlinkTraining() : stopTraining(); return; }
-  if (k === "train-blink") { BT.on ? stopBlinkTraining() : startBlinkTraining(); return; }
+  if (k === "stop-training") { stopTraining(); return; }
+  if (k === "toggle-clicking") { settings = await G.setSettings({ fingerClick: !settings.fingerClick }); clickingIndicator(); toast(settings.fingerClick ? "Finger clicking ON" : "Finger clicking PAUSED — Ctrl+Alt+K to turn back on"); return; }
   if (k === "clear-training") {
     samples = samples.filter(s => s.kind !== "train" && s.kind !== "click");
-    Object.assign(TR, { total: 0, cells: null, spark: [], firstErr: null, region: null });
+    Object.assign(TR, { total: 0, cells: null, spark: [], firstErr: null, sel: new Set() });
     await fitAsync(true); saveCal(); setStatus("Training data cleared. Calibration kept."); return;
   }
   if (k === "clear-nudges") { corrections = []; saveCal(); toast("Fine‑tune nudges cleared."); return; }
 });
-G.on("settings", s => { settings = s; showCam(); if (!settings.zoom) closeZoom(); });
+G.on("settings", s => { settings = s; showCam(); clickingIndicator(); if (!settings.zoom) closeZoom(); });
 G.on("toast", t => toast(t));
 G.on("save-now", () => { clearTimeout(saveTimer); saveCal(); });
 G.on("screen-changed", () => toast("Screen size changed — press Ctrl+Alt+C to recalibrate if the dot is off."));
@@ -968,11 +879,12 @@ G.on("screen-changed", () => toast("Screen size changed — press Ctrl+Alt+C to 
     setStatus("Loading the eye‑tracking model…");
     await initModel();
     running = true; loop();
+    initHands();
     for (let i = 0; i < 50 && !latest; i++) await wait(100);
     if (await loadCal()) {
       revealDot(); showCam();
       G.state({ calibrating: false, paused, ready: true });
-      setStatus("Loaded your calibration. Double‑blink to click. Moved the camera? Ctrl+Alt+R re‑centres in 5 seconds.");
+      setStatus("Loaded your calibration. Look at something and raise one finger to click. Moved the camera? Ctrl+Alt+R re‑centres in 5 seconds.");
     } else {
       await wait(600);
       await calibrate("full"); showCam();

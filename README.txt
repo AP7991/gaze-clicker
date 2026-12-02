@@ -1,5 +1,5 @@
 GAZE CLICKER for Windows
-Look to point. Double-blink to click. Works everywhere on your computer.
+Look to point. Raise one finger to click. Works everywhere on your computer.
 
 SET UP (once)
   1. Unzip this folder somewhere permanent, e.g. Documents\Gaze Clicker.
@@ -13,7 +13,7 @@ FIRST RUN: CALIBRATION (about 1.5 minutes)
   The screen turns white. Don't touch the mouse until it's finished.
   Step 1  Head still, follow the red dot with your eyes into every corner.
   Step 2  Eyes locked on the pulsing dot while you slowly move your head.
-  Step 3  Double-blink when the dot turns black (5 times) so it learns your blink.
+  Step 3  Raise one finger where the camera can see it (checks finger clicking works).
   Step 4  Look at five dots to measure accuracy.
   Your calibration is saved, so next time it starts tracking straight away.
 
@@ -22,11 +22,11 @@ CONTROL PANEL
   double-click the desktop shortcut again, or press Ctrl+Alt+G. Closing it keeps the app running.
   Recalibrate just the part you need:
     Quick re-centre (5 s)   after moving the camera, the laptop screen or your seat
-    Eyes / Head movement / Double-blink / Accuracy check / Full calibration
+    Eyes / Head movement / Finger click test / Accuracy check / Full calibration
 
 USING IT
-  Double-blink       Zoom-to-click: a magnified view of where you're looking opens.
-                     Look at the exact spot and double-blink again to click it.
+  Raise one finger   Zoom-to-click: a magnified view of where you're looking opens.
+                     Look at the exact spot and raise one finger again to click it.
                      Look away or press Esc to cancel.
                      (Turn zoom off with Ctrl+Alt+Z to click straight away.)
   Snap to buttons    If a click lands just beside a button or link, it clicks the button.
@@ -76,16 +76,18 @@ TRAINING (makes it more accurate the more you do)
   - It never stops by itself: press Esc or "Stop training" when you want. Everything is saved
     straight into Gaze Clicker (every 20 targets and when you stop). Next time it carries on from
     where you left off: total targets, accuracy history and weak spots are kept.
-  - Practise one area: drag a loop around it with the mouse (e.g. the taskbar). Targets then only
-    appear inside it until you press "Whole screen".
+  - The training screen is split into 100 blocks, coloured green (accurate) to red (needs work).
+    Click or drag across blocks to train just those (e.g. along the taskbar); "Whole screen" undoes it.
   - Full calibration keeps your training data. "Clear training" in the control panel removes it
     (click twice to confirm) - useful if you move the camera somewhere new for good.
 
-DOUBLE-BLINK TRAINING
-  Control panel > "Train double-blink". It alternates "Double-blink now" with "Blink once normally"
-  and "Just relax", shows a tick or cross after each one, and tunes the detector so your
-  double-blinks click and ordinary blinks don't. Endless - press Esc or Stop when you're happy.
-  Recordings are kept, so it keeps improving each time.
+CLICKING WITH YOUR FINGER
+  Look at what you want, then raise ONE finger (like pointing up) beside your face where the
+  camera can see it. Lower it again before the next click. A fist or an open hand does nothing.
+  With zoom-to-click on, the first raised finger magnifies, the second one clicks.
+  Pause/resume finger clicking: the big button at the top of the control panel, the tray menu,
+  or Ctrl+Alt+K. A small "Finger clicking paused" label shows while it's off.
+  "Finger click test" in the control panel checks the camera can see your finger.
 
 GAZE AI
   Gaze Clicker also runs a pre-trained gaze AI (MobileOne-S0 trained on the Gaze360 dataset,

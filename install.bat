@@ -65,6 +65,10 @@ if not exist "app\models\face_landmarker.task" (
   powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task' -OutFile 'app\models\face_landmarker.task'"
 )
 
+if not exist "app\models\hand_landmarker.task" (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' -OutFile 'app\models\hand_landmarker.task'"
+)
+
 echo  [3/3] Adding a "Gaze Clicker" shortcut to your desktop and Start menu...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0make-shortcut.ps1" -AppDir "%~dp0."
 

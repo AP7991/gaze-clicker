@@ -22,7 +22,7 @@ protocol.registerSchemesAsPrivileged([{
 const DATA = () => app.getPath("userData");
 const SETTINGS_FILE = () => path.join(DATA(), "settings.json");
 const CAL_FILE = () => path.join(DATA(), "calibration.json");
-const DEFAULTS = { mode: "dot", zoom: true, snap: true, learn: true, showCam: false, win: 700 };
+const DEFAULTS = { mode: "dot", zoom: true, snap: true, learn: true, showCam: false, win: 700, fingerClick: true };
 let settings = { ...DEFAULTS };
 function loadSettings() {
   try { settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE(), "utf8")) }; } catch { settings = { ...DEFAULTS }; }
@@ -179,6 +179,23 @@ ipcMain.handle("set-settings", (_e, patch) => {
   return settings;
 });
 ipcMain.on("action", (_e, name) => send("hotkey", name));
+// hand-tracking model for finger clicks: downloaded once from Google's official MediaPipe storage
+const HAND_MODEL = () => path.join(__dirname, "app", "models", "hand_landmarker.task");
+let handDl = null;
+ipcMain.handle("hand-model", () => {
+  if (fs.existsSync(HAND_MODEL())) return true;
+  handDl = handDl || (async () => {
+    try {
+      const r = await net.fetch("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task");
+      if (!r.ok) return false;
+      const buf = Buffer.from(await r.arrayBuffer());
+      fs.mkdirSync(path.dirname(HAND_MODEL()), { recursive: true });
+      fs.writeFileSync(HAND_MODEL() + ".tmp", buf); fs.renameSync(HAND_MODEL() + ".tmp", HAND_MODEL());
+      return true;
+    } catch { return false; } finally { handDl = null; }
+  })();
+  return handDl;
+});
 ipcMain.handle("get-version", () => localVersion());
 ipcMain.on("check-updates", () => checkForUpdates(true));
 const loginOpts = () => ({ path: process.execPath, args: [app.getAppPath(), "--hidden"] });
@@ -259,6 +276,7 @@ function registerHotkeys() {
   reg("CommandOrControl+Alt+C", () => send("hotkey", "recalibrate"));
   reg("CommandOrControl+Alt+R", () => send("hotkey", "recentre"));
   reg("CommandOrControl+Alt+T", () => send("hotkey", "train"));
+  reg("CommandOrControl+Alt+K", () => send("hotkey", "toggle-clicking"));
   reg("CommandOrControl+Alt+G", () => showPanel());
   reg("CommandOrControl+Alt+M", () => setMode(settings.mode === "dot" ? "cursor" : "dot"));
   reg("CommandOrControl+Alt+Z", () => toggle("zoom", "Zoom‑to‑click"));
@@ -362,11 +380,11 @@ function buildTray() {
     { label: "Quick re‑centre  (Ctrl+Alt+R)", click: () => send("hotkey", "recentre") },
     { label: "Full calibration  (Ctrl+Alt+C)", click: () => send("hotkey", "recalibrate") },
     { label: "Train by clicking targets  (Ctrl+Alt+T)", click: () => send("hotkey", "train") },
-    { label: "Train double‑blink", click: () => send("hotkey", "train-blink") },
     { type: "separator" },
-    { label: "Red dot — click on double‑blink", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
+    { label: "Red dot — click with a raised finger", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
     { label: "Mouse cursor follows my eyes", type: "radio", checked: settings.mode === "cursor", click: () => setMode("cursor") },
     { type: "separator" },
+    { label: "Click with a raised finger  (Ctrl+Alt+K)", type: "checkbox", checked: settings.fingerClick !== false, click: () => send("hotkey", "toggle-clicking") },
     { label: "Zoom‑to‑click  (Ctrl+Alt+Z)", type: "checkbox", checked: settings.zoom, click: () => toggle("zoom", "Zoom‑to‑click") },
     { label: "Snap to buttons", type: "checkbox", checked: settings.snap, click: () => toggle("snap", "Snap to buttons") },
     { label: "Keep learning from my mouse clicks", type: "checkbox", checked: settings.learn, click: () => toggle("learn", "Learning from clicks") },

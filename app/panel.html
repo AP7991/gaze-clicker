@@ -39,13 +39,16 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
 <div id="status">Starting…</div>
 
 <section>
+  <button class="big" id="clickBtn" style="text-align:center;font-weight:600;font-size:15px">Finger clicking: ON — click to pause<small>Raise one finger to click what you’re looking at · Ctrl+Alt+K</small></button>
+</section>
+<section>
   <h2>CALIBRATION</h2>
   <button class="big pri" data-act="train" id="trainBtn" style="background:#e5192b;border-color:#e5192b">Train it — click targets, endless<small style="color:#ffd9dc">Every click makes it more accurate. Esc stops whenever you want.</small></button>
   <button class="big pri" data-act="recentre">Quick re‑centre · 5 seconds<small>Use this after moving the camera, the laptop screen or your seat</small></button>
   <div class="grid">
     <button data-act="cal-eyes">Eyes<small>25 dots, ~40 s</small></button>
     <button data-act="cal-head">Head movement<small>~25 s</small></button>
-    <button data-act="train-blink" id="blinkBtn">Train double‑blink<small>Endless · stop when happy</small></button>
+    <button data-act="cal-finger">Finger click test<small>Check the camera sees your finger</small></button>
     <button data-act="cal-check">Accuracy check<small>~10 s</small></button>
   </div>
   <button class="big" data-act="cal-full" style="margin-top:8px">Full calibration<small>Everything from scratch, ~1.5 min</small></button>
@@ -55,7 +58,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
   <h2>CLICKING</h2>
   <label><input type="radio" name="mode" value="dot"><span>Red dot — the mouse only moves when I click</span></label>
   <label><input type="radio" name="mode" value="cursor"><span>Mouse cursor follows my eyes</span></label>
-  <label><input type="checkbox" data-set="zoom"><span>Zoom‑to‑click<small>First double‑blink magnifies, second one clicks</small></span></label>
+  <label><input type="checkbox" data-set="zoom"><span>Zoom‑to‑click<small>First raised finger magnifies, second one clicks</small></span></label>
   <label><input type="checkbox" data-set="snap"><span>Snap to buttons and links</span></label>
   <label><input type="checkbox" data-set="learn"><span>Keep learning from my mouse clicks</span></label>
 </section>
@@ -73,7 +76,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
 </section>
 
 <div class="keys">
-  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> train · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> re‑centre · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> pause ·
+  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd> clicking on/off · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> train · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> re‑centre · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> pause ·
   <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←↑→↓</kbd> nudge the dot · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd> this window<br>
   Closing this window keeps Gaze Clicker running (red dot icon by the clock).
 </div>
@@ -89,9 +92,11 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
     $("pauseBtn").textContent = state.paused ? "Resume" : "Pause";
     $("led").className = state.paused ? "paused" : "";
     $("trainBtn").disabled = state.calibrating || state.paused || !state.ready;
-    $("blinkBtn").disabled = state.calibrating || state.paused;
+    const on = settings.fingerClick !== false;
+    $("clickBtn").firstChild.textContent = on ? "Finger clicking: ON — click to pause" : "Finger clicking: PAUSED — click to turn on";
+    $("clickBtn").style.background = on ? "#e6f6ec" : "#fdecec"; $("clickBtn").style.borderColor = on ? "#9fd9b3" : "#f3b4b4";
     document.querySelectorAll("[data-act^=cal-],[data-act=recentre]").forEach(b => {
-      b.disabled = state.calibrating || state.paused || (!state.ready && b.dataset.act !== "cal-full" && b.dataset.act !== "cal-blink");
+      b.disabled = state.calibrating || state.paused || (!state.ready && b.dataset.act !== "cal-full" && b.dataset.act !== "cal-finger");
     });
   }
   document.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => G.action(b.dataset.act)));
@@ -103,6 +108,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
   }));
   $("login").addEventListener("change", async e => { e.target.checked = await G.setLogin(e.target.checked); });
   $("upd").addEventListener("click", () => G.checkUpdates());
+  $("clickBtn").addEventListener("click", () => G.action("toggle-clicking"));
   // two clicks to confirm, so training isn't wiped by accident
   let armed = 0;
   $("clearTrain").addEventListener("click", () => {
