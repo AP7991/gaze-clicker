@@ -81,6 +81,18 @@ TRAINING (makes it more accurate the more you do)
   - Full calibration keeps your training data. "Clear training" in the control panel removes it
     (click twice to confirm) - useful if you move the camera somewhere new for good.
 
+TRAINING EVERY SITTING POSITION
+  Control panel > "Train every sitting position". 108 positions - every mix of distance (normal,
+  closer, further, much further), left/right, higher/lower and head turned left/right - most likely
+  first. First it records your normal position. Then for each position:
+    1. It says how to sit and shows the camera with four bars (distance, left/right, height, turn).
+    2. Move until all four bars are green and hold still - the targets start.
+    3. Click targets as usual until that position has enough (50/100/300/600 - set in the panel).
+       If you drift out of position it pauses and shows the bars again.
+  "Skip this position" moves on; Stop (or Esc) ends it. Every position's progress is saved and it
+  carries on where you left off next time. 300 per position x 108 positions is about 10 hours in
+  total, so do it across many sessions - accuracy improves the whole way.
+
 CLICKING WITH YOUR FINGER
   Look at what you want, then raise ONE finger (like pointing up) beside your face where the
   camera can see it. Lower it again before the next click. A fist or an open hand does nothing.

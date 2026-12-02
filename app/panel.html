@@ -44,6 +44,11 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
 <section>
   <h2>CALIBRATION</h2>
   <button class="big pri" data-act="train" id="trainBtn" style="background:#e5192b;border-color:#e5192b">Train it — click targets, endless<small style="color:#ffd9dc">Every click makes it more accurate. Esc stops whenever you want.</small></button>
+  <button class="big" data-act="train-positions" id="poseBtn">Train every sitting position<small>108 positions — close/far, left/right, high/low, head turned — most likely first. Carries on where you left off.</small></button>
+  <label style="padding:0 0 8px"><span style="flex:1">Targets per position</span>
+    <select id="posePer" style="font:inherit;padding:6px 8px;border:1px solid #e4e6ea;border-radius:8px">
+      <option value="50">50 (~1 min each)</option><option value="100">100 (~2 min)</option><option value="300">300 (~6 min)</option><option value="600">600 (~12 min)</option>
+    </select></label>
   <button class="big pri" data-act="recentre">Quick re‑centre · 5 seconds<small>Use this after moving the camera, the laptop screen or your seat</small></button>
   <div class="grid">
     <button data-act="cal-eyes">Eyes<small>25 dots, ~40 s</small></button>
@@ -92,6 +97,8 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
     $("pauseBtn").textContent = state.paused ? "Resume" : "Pause";
     $("led").className = state.paused ? "paused" : "";
     $("trainBtn").disabled = state.calibrating || state.paused || !state.ready;
+    $("poseBtn").disabled = state.calibrating || state.paused || !state.ready;
+    $("posePer").value = String(settings.posePer || 300);
     const on = settings.fingerClick !== false;
     $("clickBtn").firstChild.textContent = on ? "Finger clicking: ON — click to pause" : "Finger clicking: PAUSED — click to turn on";
     $("clickBtn").style.background = on ? "#e6f6ec" : "#fdecec"; $("clickBtn").style.borderColor = on ? "#9fd9b3" : "#f3b4b4";
@@ -109,6 +116,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
   $("login").addEventListener("change", async e => { e.target.checked = await G.setLogin(e.target.checked); });
   $("upd").addEventListener("click", () => G.checkUpdates());
   $("clickBtn").addEventListener("click", () => G.action("toggle-clicking"));
+  $("posePer").addEventListener("change", async e => { settings = await G.setSettings({ posePer: +e.target.value }); render(); });
   // two clicks to confirm, so training isn't wiped by accident
   let armed = 0;
   $("clearTrain").addEventListener("click", () => {

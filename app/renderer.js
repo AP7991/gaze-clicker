@@ -159,6 +159,8 @@ function measure(res) {
     blink: Math.min(g("eyeBlinkLeft"), g("eyeBlinkRight")),
     open: 1 - (g("eyeBlinkLeft") + g("eyeBlinkRight")) / 2,
     lm: eyeShape(L),
+    nx: +L[1].x.toFixed(4), ny: +L[1].y.toFixed(4), fw: +Math.hypot(L[454].x - L[234].x, L[454].y - L[234].y).toFixed(4),
+    yaw: +Math.atan2(m[8], m[10]).toFixed(4),
     m
   };
 }
@@ -184,11 +186,25 @@ let fitTimer = 0, quickFits = 0;
 function fitSoon(ms = 2500) { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitAsync(++quickFits % 10 === 0), ms); }
 function predict(r) { return predictAny(model, r, epoch) || [gaze.x, gaze.y]; }
 function trimSamples() {
-  const MAX = 36000;
+  const MAX = 48000;
   if (samples.length <= MAX) return;
   const extra = s => s.kind === "click" || s.kind === "train";
-  const fixed = samples.filter(s => !extra(s)), more = samples.filter(extra);
-  samples = [...fixed, ...more.slice(-Math.max(0, MAX - fixed.length))];
+  const fixed = samples.filter(s => !extra(s));
+  // keep the data balanced: drop the oldest frames from whichever (position, screen block) has the most
+  const buckets = new Map();
+  for (const s of samples) if (extra(s)) {
+    const k = (s.pose ?? "x") + ":" + Math.floor(s.y / innerHeight * 10) * 10 + Math.floor(s.x / innerWidth * 10);
+    if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push(s);
+  }
+  let total = samples.length - fixed.length, allowed = Math.max(0, MAX - fixed.length);
+  const lists = [...buckets.values()].sort((a, b) => b.length - a.length);
+  while (total > allowed) {
+    lists.sort((a, b) => b.length - a.length);
+    const drop = Math.min(total - allowed, Math.max(1, lists[0].length - (lists[1]?.length || 0)));
+    lists[0].splice(0, drop); total -= drop;
+  }
+  const keep = new Set(lists.flat());
+  samples = samples.filter(s => !extra(s) || keep.has(s));
 }
 
 // ---------- One Euro smoothing (steady on fixations, fast on jumps) ----------
@@ -602,7 +618,7 @@ function trainStats() {
   const last = TR.errs.slice(-30), cur = last.length ? Math.round(median(last)) : null;
   const pct = v => Math.round(100 * v / Math.hypot(innerWidth, innerHeight) * 10) / 10;
   $("tStats").innerHTML = "";
-  const parts = [`${TR.n} this session · ${TR.total} total`, cur === null ? "accuracy: measuring…" : `accuracy now ${cur}px (${pct(cur)}% of screen)`];
+  const parts = [PG.on && POSES[PG.idx] ? `Position ${PG.idx + 1}/${POSES.length}: ${PG.counts[POSES[PG.idx].id] || 0}/${settings.posePer || 300}` : `${TR.n} this session · ${TR.total} total`, cur === null ? "accuracy: measuring…" : `accuracy now ${cur}px (${pct(cur)}% of screen)`];
   if (TR.firstErr !== null && cur !== null) parts.push(`first ever ${TR.firstErr}px`);
   $("tRegion").style.display = TR.sel.size ? "inline-block" : "none";
   drawGrid();
@@ -635,6 +651,7 @@ function startTraining() {
 async function stopTraining() {
   if (!TR.on) return;
   TR.on = false;
+  if (PG.on) { PG.on = false; PG.phase = ""; hidePoseScreen(); }
   $("train").style.display = "none"; $("tPrompt").style.display = "none";
   G.training(false);
   G.state({ calibrating, paused, ready: !!model, training: false });
@@ -692,7 +709,8 @@ function trainClick(cx, cy, now) {
   if (Math.hypot(cx - tg.x, cy - tg.y) > 34) { $("tTarget").classList.add("miss"); return; }
   // frames where your eyes were on the target: after it appeared (+250ms for the eyes to arrive), up to the click
   const from = Math.max(TR.shownAt + 250, now - 900);
-  const got = TR.frames.filter(f => f.t >= from && f.t <= now - 30 && !f.fz).map(f => f.r);
+  if (PG.on && PG.phase !== "train") return;
+  const got = TR.frames.filter(f => f.t >= from && f.t <= now - 30 && !f.fz && f.ok).map(f => f.r);
   if (got.length < 2) {
     TR.fast = (TR.fast || 0) + 1;
     if (TR.fast >= 3) { trainPrompt("Slow down a little — look at the target for a moment before clicking", 3500); TR.fast = 0; }
@@ -706,16 +724,157 @@ function trainClick(cx, cy, now) {
     if (TR.firstErr === null && TR.errs.length >= 5) TR.firstErr = Math.round(median(TR.errs));
     if (TR.errs.length % 10 === 0) { TR.spark.push(median(TR.errs.slice(-30))); if (TR.spark.length > 80) TR.spark.shift(); }
     // then learn from it (up to 10 frames, evenly spread)
-    const step = Math.max(1, got.length / 10);
-    for (let i = 0; i < got.length && i / step < 10; i += step) samples.push({ r: got[Math.floor(i)], x: tg.x, y: tg.y, w: 1, ep: epoch, kind: "train" });
+    const keep = PG.on ? 6 : 10, step = Math.max(1, got.length / keep);
+    const pose = PG.on ? POSES[PG.idx].id : undefined;
+    for (let i = 0; i < got.length && i / step < keep; i += step) samples.push({ r: got[Math.floor(i)], x: tg.x, y: tg.y, w: 1, ep: epoch, kind: "train", pose });
     TR.n++; TR.total++; TR.sinceFit++;
-    if (TR.sinceFit >= 15) { TR.sinceFit = 0; trainRefit(TR.n % 90 < 15); }
-    if (TR.n % 20 === 0) saveCalSoon(300);                    // saved often, nothing lost
-    if (TR.n % 45 === 0) trainPrompt(POSTURES[(TR.total / 45 - 1 + POSTURES.length * 10) % POSTURES.length | 0]);
+    const big = samples.length > 20000;
+    if (TR.sinceFit >= (big ? 30 : 15)) { TR.sinceFit = 0; trainRefit(TR.n % (big ? 180 : 90) < (big ? 30 : 15)); }
+    if (TR.n % (big ? 60 : 20) === 0) saveCalSoon(300);         // saved often, nothing lost
+    if (PG.on) { if (poseTargetDone()) { trainStats(); return; } }
+    else if (TR.n % 45 === 0) trainPrompt(POSTURES[(TR.total / 45 - 1 + POSTURES.length * 10) % POSTURES.length | 0]);
   }
   trainStats();
   showTarget();
 }
+
+// ---------- position training programme ----------
+// 108 sitting positions = distance × left/right × height × head turn, most likely first.
+// For each one: match the position (four live bars + camera), then click targets until it has
+// `per` good targets there. Drift out of position and it pauses and guides you back.
+const POSE_DIMS = {
+  dist: [{ t: "", f: 1, c: 0 }, { t: "sit closer", f: 1.2, c: 1 }, { t: "sit further back", f: 0.85, c: 1 }, { t: "sit much further back", f: 0.72, c: 2 }],
+  side: [{ t: "", d: 0, c: 0 }, { t: "move to your left", d: 1, c: 1 }, { t: "move to your right", d: -1, c: 1 }],
+  height: [{ t: "", d: 0, c: 0 }, { t: "sit lower (slouch a little)", d: 1, c: 1.2 }, { t: "sit up higher", d: -1, c: 1.2 }],
+  turn: [{ t: "", d: 0, c: 0 }, { t: "turn your head to the left", d: 1, c: 1 }, { t: "turn your head to the right", d: -1, c: 1 }]
+};
+const POSES = (() => {
+  const L = [];
+  for (const a of POSE_DIMS.dist) for (const b of POSE_DIMS.side) for (const c of POSE_DIMS.height) for (const d of POSE_DIMS.turn)
+    L.push({ dist: a.f, side: b.d, height: c.d, turn: d.d, cost: a.c + b.c + c.c + d.c,
+             text: [a.t, b.t, c.t, d.t].filter(Boolean).join(" · ") || "sit normally, the way you usually do" });
+  return L.map((p, i) => ({ ...p, id: i })).sort((x, y) => x.cost - y.cost || x.id - y.id);
+})();
+const SIDE = 0.12, HEIGHT = 0.07, TURN = 0.26;          // how far each move is (frame widths / radians)
+const TOL = { dist: 0.06, side: 0.045, height: 0.04, turn: 0.09 };
+const PG = { on: false, idx: 0, home: null, yawSign: 1, counts: {}, matchSince: 0, lostSince: 0, phase: "", ok: false };
+function poseDelta(r) {
+  const h = PG.home;
+  return { dist: r.fw / h.fw, side: (r.nx - h.nx) / SIDE, height: (r.ny - h.ny) / HEIGHT, turn: (r.yaw - h.yaw) * PG.yawSign / TURN };
+}
+function poseMatch(r, P) {
+  const d = poseDelta(r);
+  return {
+    dist: Math.abs(d.dist - P.dist) < TOL.dist * P.dist,
+    side: Math.abs(d.side - P.side) * SIDE < TOL.side,
+    height: Math.abs(d.height - P.height) * HEIGHT < TOL.height,
+    turn: Math.abs(d.turn - P.turn) * TURN < TOL.turn, d
+  };
+}
+// four bars: where you are (marker) vs where to be (green zone); all moving the way you move on screen
+const BARS = [
+  { k: "dist", lo: 0.6, hi: 1.35, l: "further", r: "closer", v: d => d.dist, z: P => [P.dist * (1 - TOL.dist), P.dist * (1 + TOL.dist)] },
+  { k: "side", lo: -1.8, hi: 1.8, l: "your left", r: "your right", v: d => -d.side, z: P => [-P.side - TOL.side / SIDE, -P.side + TOL.side / SIDE] },
+  { k: "height", lo: -1.8, hi: 1.8, l: "lower", r: "higher", v: d => -d.height, z: P => [-P.height - TOL.height / HEIGHT, -P.height + TOL.height / HEIGHT] },
+  { k: "turn", lo: -1.8, hi: 1.8, l: "turned left", r: "turned right", v: d => -d.turn, z: P => [-P.turn - TOL.turn / TURN, -P.turn + TOL.turn / TURN] }
+];
+function drawBars(m, P) {
+  for (const B of BARS) {
+    const row = $("pb_" + B.k); if (!row) continue;
+    const pos = v => clamp((v - B.lo) / (B.hi - B.lo), 0, 1) * 100;
+    const [a, b] = B.z(P);
+    row.querySelector(".zone").style.left = pos(a) + "%"; row.querySelector(".zone").style.width = Math.max(2, pos(b) - pos(a)) + "%";
+    row.querySelector(".mark").style.left = pos(B.v(m.d)) + "%";
+    row.classList.toggle("good", m[B.k]);
+  }
+}
+const poseDone = P => (PG.counts[P.id] || 0) >= (settings.posePer || 300);
+function nextPoseIdx(from = 0) {
+  for (let k = 0; k < POSES.length; k++) { const i = (from + k) % POSES.length; if (!poseDone(POSES[i])) return i; }
+  return -1;
+}
+function showPoseScreen(note = "") {
+  const P = POSES[PG.idx], per = settings.posePer || 300;
+  PG.phase = "match"; PG.matchSince = 0; TR.started = false;
+  $("tTarget").style.display = "none"; $("tHelp").style.display = "none";
+  $("pose").style.display = "block";
+  $("camWrap").classList.add("big"); $("camWrap").style.display = "block";
+  const done = POSES.filter(poseDone).length;
+  $("poseTitle").textContent = `Position ${PG.idx + 1} of ${POSES.length}` + (note ? ` · ${note}` : "");
+  $("poseText").textContent = P.text[0].toUpperCase() + P.text.slice(1);
+  $("poseSub").textContent = `${PG.counts[P.id] || 0} / ${per} targets here · ${done} of ${POSES.length} positions finished · keep your eyes on the screen`;
+}
+function hidePoseScreen() {
+  $("pose").style.display = "none"; $("camWrap").classList.remove("big"); showCam();
+}
+// called every frame while the programme runs
+function poseFrame(r, now) {
+  if (PG.phase === "home") return;
+  const P = POSES[PG.idx]; if (!P) return;
+  const m = poseMatch(r, P), all = m.dist && m.side && m.height && m.turn;
+  PG.ok = all;
+  if (PG.phase === "match") {
+    drawBars(m, P);
+    PG.matchSince = all ? (PG.matchSince || now) : 0;
+    $("poseHint").textContent = all ? "Hold still…" : "Move until all four bars are green";
+    if (all && now - PG.matchSince > 1200) {
+      PG.phase = "train"; hidePoseScreen();
+      TR.started = true; $("tTarget").style.display = "block"; showTarget(); trainStats();
+    }
+  } else if (PG.phase === "train") {
+    PG.lostSince = all ? 0 : (PG.lostSince || now);
+    if (!all && now - PG.lostSince > 1500) showPoseScreen("paused — you moved out of position");
+  }
+}
+async function captureHome() {
+  PG.phase = "home";
+  $("pose").style.display = "block"; $("camWrap").classList.add("big"); $("camWrap").style.display = "block";
+  $("poseBars").style.display = "none";
+  $("poseTitle").textContent = "First: your normal position";
+  $("poseText").textContent = "Sit the way you usually sit, looking at the middle of the screen";
+  $("poseSub").textContent = "Hold still for a moment…"; $("poseHint").textContent = "";
+  await wait(2500); await waitForFace();
+  const snap = []; for (let i = 0; i < 25 && PG.on; i++) { if (latest) snap.push(latest); await wait(60); }
+  if (!PG.on || snap.length < 5) return false;
+  PG.home = { nx: median(snap.map(r => r.nx)), ny: median(snap.map(r => r.ny)), fw: median(snap.map(r => r.fw)), yaw: median(snap.map(r => r.yaw)) };
+  // learn which way "turning left" moves the head-turn reading
+  $("poseText").textContent = "Now turn your head to your LEFT (keep looking at the screen)";
+  $("poseSub").textContent = "Then come back to normal";
+  const t0 = performance.now();
+  while (PG.on && performance.now() - t0 < 12000) {
+    await wait(80);
+    if (latest && Math.abs(latest.yaw - PG.home.yaw) > 0.15) { PG.yawSign = Math.sign(latest.yaw - PG.home.yaw); break; }
+  }
+  $("poseBars").style.display = "block";
+  saveCalSoon(300);
+  return PG.on;
+}
+async function startPoseTraining() {
+  if (TR.on) return;
+  startTraining(); if (!TR.on) return;
+  PG.on = true; $("tHelp").style.display = "none";
+  if (!PG.home && !(await captureHome())) return;
+  PG.idx = nextPoseIdx(PG.idx);
+  if (PG.idx < 0) { toast("Every position is finished! Raise “targets per position” in the panel to keep going."); stopTraining(); return; }
+  showPoseScreen();
+}
+function poseTargetDone() {
+  const P = POSES[PG.idx];
+  PG.counts[P.id] = (PG.counts[P.id] || 0) + 1;
+  if (poseDone(P)) {
+    saveCalSoon(300);
+    const nx = nextPoseIdx(PG.idx + 1);
+    if (nx < 0) { trainPrompt("All positions finished — brilliant!", 5000); stopTraining(); return true; }
+    PG.idx = nx; showPoseScreen("previous position finished ✓");
+    return true;
+  }
+  return false;
+}
+$("poseSkip").addEventListener("mousedown", e => {
+  e.stopPropagation();
+  const nx = nextPoseIdx(PG.idx + 1); if (nx >= 0) { PG.idx = nx; showPoseScreen("skipped"); }
+});
+$("poseStop").addEventListener("mousedown", e => { e.stopPropagation(); stopTraining(); });
 
 // ---------- save / load calibration ----------
 let saveTimer = 0;
@@ -727,6 +886,7 @@ function saveCal() {
   const data = {
     v: 2, epoch, B: { ...B }, base,
     training: { total: TR.total, cells: TR.cells, spark: TR.spark, firstErr: TR.firstErr, sel: [...TR.sel] },
+    positions: { home: PG.home, yawSign: PG.yawSign, counts: PG.counts, idx: PG.idx },
     samples: samples.map(s => ({ r: s.r, x: s.x / W, y: s.y / H, w: s.w, ep: s.ep, kind: s.kind })),
     corrections: corrections.map(c => ({ x: c.x / W, y: c.y / H, dx: c.dx / W, dy: c.dy / H }))
   };
@@ -743,6 +903,7 @@ async function loadCalFrom(getter) {
     if (d.B) Object.assign(B, d.B);
     if (typeof d.base === "number") base = d.base;
     epoch = d.epoch || 0;
+    if (d.positions) Object.assign(PG, { home: d.positions.home || null, yawSign: d.positions.yawSign || 1, counts: d.positions.counts || {}, idx: d.positions.idx || 0 });
     if (d.training) Object.assign(TR, { total: d.training.total || 0, cells: d.training.cells || null, spark: d.training.spark || [],
                                         firstErr: d.training.firstErr ?? null, sel: new Set(d.training.sel || []) });
     samples = d.samples.map(s => ({ r: s.r, x: s.x * W, y: s.y * H, w: s.w || 1, ep: s.ep ?? 0, kind: s.kind || "grid" }));
@@ -783,7 +944,8 @@ function loop() {
       const fz = frozen(now);
       if (collecting && !fz) collecting.push(r);
       handFrame(now);
-      if (TR.on) { TR.frames.push({ r, t: now, fz }); while (TR.frames.length && now - TR.frames[0].t > 2500) TR.frames.shift(); }
+      if (TR.on && PG.on) poseFrame(r, now);
+      if (TR.on) { TR.frames.push({ r, t: now, fz, ok: !PG.on || PG.ok }); while (TR.frames.length && now - TR.frames[0].t > 2500) TR.frames.shift(); }
       if (model && !calibrating && !TR.on) {
         if (!fz) {
           const [px, py] = predict(r);
@@ -857,10 +1019,12 @@ G.on("hotkey", async k => {
   }
   if (k === "train") { TR.on ? stopTraining() : startTraining(); return; }
   if (k === "stop-training") { stopTraining(); return; }
+  if (k === "train-positions") { TR.on ? stopTraining() : startPoseTraining(); return; }
   if (k === "toggle-clicking") { settings = await G.setSettings({ fingerClick: !settings.fingerClick }); clickingIndicator(); toast(settings.fingerClick ? "Finger clicking ON" : "Finger clicking PAUSED — Ctrl+Alt+K to turn back on"); return; }
   if (k === "clear-training") {
     samples = samples.filter(s => s.kind !== "train" && s.kind !== "click");
     Object.assign(TR, { total: 0, cells: null, spark: [], firstErr: null, sel: new Set() });
+    Object.assign(PG, { home: null, yawSign: 1, counts: {}, idx: 0 });
     await fitAsync(true); saveCal(); setStatus("Training data cleared. Calibration kept."); return;
   }
   if (k === "clear-nudges") { corrections = []; saveCal(); toast("Fine‑tune nudges cleared."); return; }

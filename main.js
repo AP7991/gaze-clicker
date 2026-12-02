@@ -22,7 +22,7 @@ protocol.registerSchemesAsPrivileged([{
 const DATA = () => app.getPath("userData");
 const SETTINGS_FILE = () => path.join(DATA(), "settings.json");
 const CAL_FILE = () => path.join(DATA(), "calibration.json");
-const DEFAULTS = { mode: "dot", zoom: true, snap: true, learn: true, showCam: false, win: 700, fingerClick: true };
+const DEFAULTS = { mode: "dot", zoom: true, snap: true, learn: true, showCam: false, win: 700, fingerClick: true, posePer: 300 };
 let settings = { ...DEFAULTS };
 function loadSettings() {
   try { settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE(), "utf8")) }; } catch { settings = { ...DEFAULTS }; }
@@ -380,6 +380,7 @@ function buildTray() {
     { label: "Quick re‑centre  (Ctrl+Alt+R)", click: () => send("hotkey", "recentre") },
     { label: "Full calibration  (Ctrl+Alt+C)", click: () => send("hotkey", "recalibrate") },
     { label: "Train by clicking targets  (Ctrl+Alt+T)", click: () => send("hotkey", "train") },
+    { label: "Train every sitting position", click: () => send("hotkey", "train-positions") },
     { type: "separator" },
     { label: "Red dot — click with a raised finger", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
     { label: "Mouse cursor follows my eyes", type: "radio", checked: settings.mode === "cursor", click: () => setMode("cursor") },

@@ -27,7 +27,7 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 #calHint{position:absolute;left:0;right:0;bottom:3%;text-align:center;color:var(--mute);font-size:17px}
 #calHint.big{bottom:7%;font-size:30px;font-weight:600;color:var(--ink)}
 #camWrap{position:fixed;right:16px;bottom:56px;width:240px;z-index:25;display:none}
-#camWrap.big{right:auto;bottom:auto;left:50%;top:56%;width:min(560px,70vw);transform:translate(-50%,-50%);z-index:40}
+#camWrap.big{right:auto;bottom:auto;left:50%;top:47%;width:min(460px,52vw);transform:translate(-50%,-50%);z-index:40}
 #calMsg.top{top:16%;z-index:41}
 #faceInd{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:45;display:none;padding:6px 14px 6px 30px;border-radius:16px;font-size:14px;background:#fff;box-shadow:0 2px 12px #0002}
 #faceInd::before{content:"";position:absolute;left:12px;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:#b9bcc2}
@@ -52,6 +52,24 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 #tGrid{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #tRegion{font:inherit;border:1px solid #e4e6ea;border-radius:8px;background:#fff;padding:7px 12px;cursor:pointer;display:none}
 #clickOff{position:fixed;top:10px;right:14px;z-index:24;display:none;background:#16181ce0;color:#fff;font-size:13px;padding:6px 12px;border-radius:14px;pointer-events:none}
+#pose{position:fixed;inset:0;background:#fff;z-index:38;display:none;cursor:default;text-align:center}
+#poseTitle{margin-top:3.5vh;color:var(--mute);font-size:15px}
+#poseText{font-size:clamp(22px,2.6vw,34px);font-weight:600;margin:6px auto 4px;max-width:90vw}
+#poseSub{color:var(--mute);font-size:15px}
+#pose ~ #camWrap.big,#camWrap.big{z-index:39}
+#poseBars{position:absolute;left:50%;bottom:4vh;transform:translateX(-50%);width:min(640px,90vw)}
+.pbar{display:flex;align-items:center;gap:12px;margin:8px 0;font-size:14px}
+.pbar span{width:96px;text-align:right;color:#333;font-weight:600}
+.pbar i{position:relative;flex:1;height:26px;border-radius:13px;background:#eef0f3;font-style:normal}
+.pbar em{position:absolute;top:50%;transform:translateY(-50%);font-style:normal;font-size:11px;color:var(--mute);pointer-events:none}
+.pbar em:first-child{left:10px}.pbar em:last-child{right:10px}
+.pbar .zone{position:absolute;top:0;bottom:0;background:#9fd9b3;border-radius:13px}
+.pbar .mark{position:absolute;top:-4px;width:6px;height:34px;margin-left:-3px;border-radius:3px;background:#e5192b;transition:left .1s}
+.pbar.good .mark{background:#17a34a}
+#poseHint{margin-top:8px;font-size:16px;font-weight:600}
+#poseBtns{position:absolute;top:14px;right:14px;display:flex;gap:8px}
+#poseBtns button{font:inherit;border:1px solid #e4e6ea;border-radius:8px;background:#fff;padding:8px 12px;cursor:pointer}
+#poseBtns button:last-child{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:600}
 #tPrompt{position:absolute;left:50%;top:76px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:22px;padding:12px 22px;border-radius:12px;display:none;pointer-events:none}
 #tHelp{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border-radius:14px;box-shadow:0 10px 40px #0003;padding:22px 26px;max-width:560px;font-size:17px;line-height:1.5;text-align:center;pointer-events:none}
 </style>
@@ -64,6 +82,19 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 <div id="cal"><div class="c" id="calDot"></div><div id="calHint"></div><div id="calMsg"></div></div>
 <div id="faceInd"></div>
 <div id="clickOff">Finger clicking paused · Ctrl+Alt+K</div>
+<div id="pose">
+  <div id="poseTitle"></div>
+  <div id="poseText"></div>
+  <div id="poseSub"></div>
+  <div id="poseBars">
+    <div class="pbar" id="pb_dist"><span>Distance</span><i><em>further</em><b class="zone"></b><b class="mark"></b><em>closer</em></i></div>
+    <div class="pbar" id="pb_side"><span>Left / right</span><i><em>your left</em><b class="zone"></b><b class="mark"></b><em>your right</em></i></div>
+    <div class="pbar" id="pb_height"><span>Height</span><i><em>lower</em><b class="zone"></b><b class="mark"></b><em>higher</em></i></div>
+    <div class="pbar" id="pb_turn"><span>Head turn</span><i><em>turned left</em><b class="zone"></b><b class="mark"></b><em>turned right</em></i></div>
+    <div id="poseHint"></div>
+  </div>
+  <div id="poseBtns"><button id="poseSkip">Skip this position</button><button id="poseStop">Stop</button></div>
+</div>
 <div id="train">
   <canvas id="tGrid"></canvas>
   <div id="tBar"><b>Training</b><span id="tStats">Look at the target, then click it</span><canvas id="tSpark" width="300" height="60"></canvas><button id="tRegion">Whole screen</button><button id="tStop">Stop training</button></div>
