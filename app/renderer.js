@@ -2,6 +2,7 @@
 // Tracking, calibration and double-blink code is the same as the browser version you tuned.
 import { FaceLandmarker, HandLandmarker, FilesetResolver } from "/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
 import { predictAny, poseOf } from "./gazemodel.js";
+import { AirMouse } from "./airmouse.js";
 
 const G = window.gaze;
 const $ = id => document.getElementById(id);
@@ -81,9 +82,35 @@ function fingerClick(p) {
   if (!settings.fingerClick || paused || calibrating || TR.on || !model) return;
   onGestureClick({ ...p });
 }
+// ---------- air mouse (default pointer) ----------
+const air = new AirMouse();
+let airLast = 0, airState = "";
+const airMode = () => settings.input !== "gaze";
+function airFrame(now) {
+  if (!hand.ready) { airStatus(hand.lm === null ? "Air mouse: getting hand tracking ready…" : ""); return; }
+  let res; try { res = hand.lm.detectForVideo(video, now); } catch { return; }
+  const acts = air.step(res.landmarks || [], now, {
+    speed: settings.airSpeed || 1, steady: settings.airSteady || 3, screenW: innerWidth,
+    aspect: (video.videoHeight || 720) / (video.videoWidth || 1280), clicks: settings.fingerClick !== false
+  });
+  let mx = 0, my = 0;
+  for (const a of acts) {
+    if (a.type === "move") { mx += a.dx; my += a.dy; }
+    else if (a.type === "down" || a.type === "up" || a.type === "right") G.mouseBtn(a.type);
+    else if (a.type === "wheel") G.wheel(a.steps);
+  }
+  if (mx || my) G.moveRel(mx, my);
+  airStatus(settings.fingerClick === false ? `Air mouse · ${air.state} · clicking paused (Ctrl+Alt+K)` : `Air mouse · ${air.state}`);
+}
+function airStatus(text) {
+  if (text === airState) return;
+  airState = text; const p = $("airPill"); p.textContent = text; p.style.display = text ? "block" : "none";
+  p.className = /no hand|paused/.test(text) ? "dim" : "";
+}
+
 setInterval(() => clickingIndicator(), 1000);
 function clickingIndicator() {
-  const off = !settings.fingerClick && model && !calibrating && !TR.on && !paused;
+  const off = !settings.fingerClick && model && !calibrating && !TR.on && !paused && !airMode();
   $("clickOff").style.display = off ? "block" : "none";
 }
 
@@ -526,6 +553,7 @@ async function calibrate(kind = "full") {
 
 // After calibrating: always show the dot (even in cursor mode, briefly) and pulse it so you can find it
 function revealDot() {
+  if (airMode()) return;
   fx.x = null; fy.x = null;                  // restart smoothing so it jumps straight to where you look
   dot.style.display = "block";
   dot.classList.remove("found"); void dot.offsetWidth; dot.classList.add("found");
@@ -930,7 +958,14 @@ const faceInd = $("faceInd");
 function loop() {
   if (!running) return;
   const now = performance.now();
-  if (!paused && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+  const eyesNeeded = !airMode() || calibrating || TR.on;
+  if (!paused && airMode() && !calibrating && !TR.on && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    airFrame(now);
+    dot.style.display = "none";
+  } else if (!eyesNeeded) { /* waiting for the next camera frame */ }
+  else if (!paused && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    if (airState) airStatus("");
     lastVideoTime = video.currentTime;
     const res = landmarker.detectForVideo(video, now);
     if (res.faceLandmarks?.length) {
@@ -1029,7 +1064,11 @@ G.on("hotkey", async k => {
   }
   if (k === "clear-nudges") { corrections = []; saveCal(); toast("Fine‑tune nudges cleared."); return; }
 });
-G.on("settings", s => { settings = s; showCam(); clickingIndicator(); if (!settings.zoom) closeZoom(); });
+G.on("settings", s => {
+  const was = airMode(); settings = s; showCam(); clickingIndicator(); if (!settings.zoom) closeZoom();
+  if (was && !airMode()) { airStatus(""); if (model) revealDot(); else toast("Eye tracking needs a calibration: Control panel → Full calibration."); }
+  if (!was && airMode()) { dot.style.display = "none"; toast("Air mouse on — move your open hand; pinch to click."); }
+});
 G.on("toast", t => toast(t));
 G.on("save-now", () => { clearTimeout(saveTimer); saveCal(); });
 G.on("screen-changed", () => toast("Screen size changed — press Ctrl+Alt+C to recalibrate if the dot is off."));
@@ -1046,9 +1085,13 @@ G.on("screen-changed", () => toast("Screen size changed — press Ctrl+Alt+C to 
     initHands();
     for (let i = 0; i < 50 && !latest; i++) await wait(100);
     if (await loadCal()) {
-      revealDot(); showCam();
+      if (!airMode()) revealDot(); showCam();
       G.state({ calibrating: false, paused, ready: true });
-      setStatus("Loaded your calibration. Look at something and raise one finger to click. Moved the camera? Ctrl+Alt+R re‑centres in 5 seconds.");
+      setStatus(airMode() ? "Air mouse ready: move your open hand; pinch thumb + index to click, thumb + middle to right-click, two fingers to scroll, fist to stop."
+                          : "Loaded your calibration. Look at something and raise one finger to click. Moved the camera? Ctrl+Alt+R re‑centres in 5 seconds.");
+    } else if (airMode()) {
+      G.state({ calibrating: false, paused, ready: false });
+      setStatus("Air mouse ready: hold your open hand up in front of the camera and move it. Pinch thumb + index to click.");
     } else {
       await wait(600);
       await calibrate("full"); showCam();

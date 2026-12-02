@@ -70,6 +70,8 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 #poseBtns{position:absolute;top:14px;right:14px;display:flex;gap:8px}
 #poseBtns button{font:inherit;border:1px solid #e4e6ea;border-radius:8px;background:#fff;padding:8px 12px;cursor:pointer}
 #poseBtns button:last-child{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:600}
+#airPill{position:fixed;right:14px;bottom:14px;z-index:24;display:none;background:#16181cd9;color:#fff;font-size:13px;padding:6px 12px;border-radius:14px;pointer-events:none}
+#airPill.dim{background:#6b7078cc}
 #tPrompt{position:absolute;left:50%;top:76px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:22px;padding:12px 22px;border-radius:12px;display:none;pointer-events:none}
 #tHelp{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border-radius:14px;box-shadow:0 10px 40px #0003;padding:22px 26px;max-width:560px;font-size:17px;line-height:1.5;text-align:center;pointer-events:none}
 </style>
@@ -81,6 +83,7 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 <div id="zoomCap">Look at the exact spot · raise one finger to click · look away or Esc to cancel</div>
 <div id="cal"><div class="c" id="calDot"></div><div id="calHint"></div><div id="calMsg"></div></div>
 <div id="faceInd"></div>
+<div id="airPill"></div>
 <div id="clickOff">Finger clicking paused · Ctrl+Alt+K</div>
 <div id="pose">
   <div id="poseTitle"></div>

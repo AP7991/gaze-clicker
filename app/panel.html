@@ -30,6 +30,9 @@ label small{color:var(--mute);display:block;font-size:12px}
 input[type=checkbox],input[type=radio]{width:18px;height:18px;accent-color:var(--red);flex:none}
 .row{display:flex;gap:8px}
 .row button{flex:1;text-align:center}
+.gest{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:12.5px;color:#333;background:#f6f7f9;border-radius:8px;padding:10px 12px;margin:4px 0 6px}
+.gest b{display:block;font-size:13px;color:var(--ink)}
+.sl{gap:10px}.sl span{width:80px}.sl input{flex:1;accent-color:var(--red)}.sl em{width:34px;font-style:normal;color:var(--mute);text-align:right}
 .keys{color:var(--mute);font-size:12px;padding:4px 18px 16px;line-height:1.7}
 kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:2px 5px;background:var(--soft)}
 </style>
@@ -39,10 +42,24 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
 <div id="status">Starting…</div>
 
 <section>
-  <button class="big" id="clickBtn" style="text-align:center;font-weight:600;font-size:15px">Finger clicking: ON — click to pause<small>Raise one finger to click what you’re looking at · Ctrl+Alt+K</small></button>
+  <h2>POINTER</h2>
+  <label><input type="radio" name="input" value="air"><span><b>Air mouse</b> — your hand moves the cursor<small>Most accurate. No calibration needed.</small></span></label>
+  <label><input type="radio" name="input" value="gaze"><span>Eye tracking — the cursor follows your eyes<small>Hands‑free, less precise; needs calibration and training</small></span></label>
+  <div id="airBox">
+    <div class="gest">
+      <div><b>✋ Move</b>open hand</div><div><b>👌 Click</b>pinch thumb + index (hold to drag)</div>
+      <div><b>Right‑click</b>pinch thumb + middle</div><div><b>✌ Scroll</b>two fingers up, move up/down</div>
+      <div><b>✊ Stop</b>make a fist to move your hand back</div><div><b>Tip</b>small slow moves = fine aim</div>
+    </div>
+    <label class="sl"><span>Speed</span><input type="range" id="airSpeed" min="0.4" max="2.5" step="0.1"><em id="airSpeedV"></em></label>
+    <label class="sl"><span>Steadiness</span><input type="range" id="airSteady" min="1" max="5" step="0.5"><em id="airSteadyV"></em></label>
+  </div>
 </section>
 <section>
-  <h2>CALIBRATION</h2>
+  <button class="big" id="clickBtn" style="text-align:center;font-weight:600;font-size:15px">Finger clicking: ON — click to pause<small>Pinch (air mouse) or raise one finger (eye tracking) · Ctrl+Alt+K</small></button>
+</section>
+<section>
+  <h2>EYE TRACKING — CALIBRATION &amp; TRAINING</h2>
   <button class="big pri" data-act="train" id="trainBtn" style="background:#e5192b;border-color:#e5192b">Train it — click targets, endless<small style="color:#ffd9dc">Every click makes it more accurate. Esc stops whenever you want.</small></button>
   <button class="big" data-act="train-positions" id="poseBtn">Train every sitting position<small>108 positions — close/far, left/right, high/low, head turned — most likely first. Carries on where you left off.</small></button>
   <label style="padding:0 0 8px"><span style="flex:1">Targets per position</span>
@@ -99,8 +116,12 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
     $("trainBtn").disabled = state.calibrating || state.paused || !state.ready;
     $("poseBtn").disabled = state.calibrating || state.paused || !state.ready;
     $("posePer").value = String(settings.posePer || 300);
+    document.querySelectorAll("input[name=input]").forEach(i => { i.checked = (settings.input || "air") === i.value; });
+    $("airBox").style.display = (settings.input || "air") === "air" ? "block" : "none";
+    $("airSpeed").value = settings.airSpeed || 1; $("airSpeedV").textContent = (+(settings.airSpeed || 1)).toFixed(1) + "×";
+    $("airSteady").value = settings.airSteady || 3; $("airSteadyV").textContent = settings.airSteady || 3;
     const on = settings.fingerClick !== false;
-    $("clickBtn").firstChild.textContent = on ? "Finger clicking: ON — click to pause" : "Finger clicking: PAUSED — click to turn on";
+    $("clickBtn").firstChild.textContent = on ? "Clicking: ON — click to pause" : "Clicking: PAUSED — click to turn on";
     $("clickBtn").style.background = on ? "#e6f6ec" : "#fdecec"; $("clickBtn").style.borderColor = on ? "#9fd9b3" : "#f3b4b4";
     document.querySelectorAll("[data-act^=cal-],[data-act=recentre]").forEach(b => {
       b.disabled = state.calibrating || state.paused || (!state.ready && b.dataset.act !== "cal-full" && b.dataset.act !== "cal-finger");
@@ -116,6 +137,9 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
   $("login").addEventListener("change", async e => { e.target.checked = await G.setLogin(e.target.checked); });
   $("upd").addEventListener("click", () => G.checkUpdates());
   $("clickBtn").addEventListener("click", () => G.action("toggle-clicking"));
+  document.querySelectorAll("input[name=input]").forEach(i => i.addEventListener("change", async () => { settings = await G.setSettings({ input: i.value }); render(); }));
+  $("airSpeed").addEventListener("input", async e => { settings = await G.setSettings({ airSpeed: +e.target.value }); render(); });
+  $("airSteady").addEventListener("input", async e => { settings = await G.setSettings({ airSteady: +e.target.value }); render(); });
   $("posePer").addEventListener("change", async e => { settings = await G.setSettings({ posePer: +e.target.value }); render(); });
   // two clicks to confirm, so training isn't wiped by accident
   let armed = 0;

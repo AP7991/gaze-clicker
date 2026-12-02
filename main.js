@@ -22,7 +22,7 @@ protocol.registerSchemesAsPrivileged([{
 const DATA = () => app.getPath("userData");
 const SETTINGS_FILE = () => path.join(DATA(), "settings.json");
 const CAL_FILE = () => path.join(DATA(), "calibration.json");
-const DEFAULTS = { mode: "dot", zoom: true, snap: true, learn: true, showCam: false, win: 700, fingerClick: true, posePer: 300 };
+const DEFAULTS = { mode: "dot", zoom: true, snap: true, learn: true, showCam: false, win: 700, fingerClick: true, posePer: 300, input: "air", airSpeed: 1, airSteady: 3 };
 let settings = { ...DEFAULTS };
 function loadSettings() {
   try { settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE(), "utf8")) }; } catch { settings = { ...DEFAULTS }; }
@@ -36,9 +36,11 @@ let user32 = null;
 try {
   const koffi = require("koffi");
   const u = koffi.load("user32.dll");
+  koffi.struct("POINT", { x: "long", y: "long" });
   user32 = {
     SetCursorPos: u.func("bool __stdcall SetCursorPos(int x, int y)"),
-    mouse_event: u.func("void __stdcall mouse_event(uint32_t dwFlags, uint32_t dx, uint32_t dy, uint32_t dwData, uintptr_t dwExtraInfo)")
+    mouse_event: u.func("void __stdcall mouse_event(uint32_t dwFlags, uint32_t dx, uint32_t dy, uint32_t dwData, uintptr_t dwExtraInfo)"),
+    GetCursorPos: u.func("bool __stdcall GetCursorPos(_Out_ POINT *lpPoint)")
   };
 } catch (e) { console.error("Mouse control unavailable:", e.message); }
 
@@ -65,6 +67,31 @@ function clickAt(x, y) {
   user32.mouse_event(0x0002, 0, 0, 0, 0);               // left down
   setTimeout(() => user32.mouse_event(0x0004, 0, 0, 0, 0), 35); // left up
 }
+
+// ---------- air mouse: relative moves from wherever the cursor is now (works on every monitor) ----------
+let carry = { x: 0, y: 0 };
+function moveRelative(dx, dy) {
+  if (!user32) return;
+  const sf = display?.scaleFactor || 1;
+  carry.x += dx * sf; carry.y += dy * sf;                         // keep sub-pixel movement so slow moves stay smooth
+  const ix = Math.trunc(carry.x), iy = Math.trunc(carry.y);
+  if (!ix && !iy) return;
+  carry.x -= ix; carry.y -= iy;
+  const pt = {}; user32.GetCursorPos(pt);
+  user32.SetCursorPos(pt.x + ix, pt.y + iy);
+  lastSet = { t: Date.now(), x: pt.x + ix, y: pt.y + iy };
+}
+function mouseButton(kind) {
+  if (!user32) return;
+  lastSynthetic = Date.now();
+  const F = { down: 0x0002, up: 0x0004, rdown: 0x0008, rup: 0x0010 };
+  if (kind === "right") { user32.mouse_event(F.rdown, 0, 0, 0, 0); setTimeout(() => user32.mouse_event(F.rup, 0, 0, 0, 0), 35); }
+  else user32.mouse_event(F[kind], 0, 0, 0, 0);
+}
+function wheel(steps) { if (user32) user32.mouse_event(0x0800, 0, 0, (steps * 120) >>> 0, 0); }
+ipcMain.on("move-rel", (_e, d) => moveRelative(d.dx, d.dy));
+ipcMain.on("mouse-btn", (_e, kind) => mouseButton(kind));
+ipcMain.on("wheel", (_e, steps) => wheel(steps));
 
 // ---------- snap to real buttons (persistent PowerShell + UI Automation helper) ----------
 let snapProc = null, snapReady = false, snapQueue = [], snapBuf = "";
@@ -381,6 +408,9 @@ function buildTray() {
     { label: "Full calibration  (Ctrl+Alt+C)", click: () => send("hotkey", "recalibrate") },
     { label: "Train by clicking targets  (Ctrl+Alt+T)", click: () => send("hotkey", "train") },
     { label: "Train every sitting position", click: () => send("hotkey", "train-positions") },
+    { type: "separator" },
+    { label: "Air mouse (hand)", type: "radio", checked: settings.input !== "gaze", click: () => { settings.input = "air"; saveSettings(); buildTray(); send("settings", settings); sendPanel("settings", settings); } },
+    { label: "Eye tracking", type: "radio", checked: settings.input === "gaze", click: () => { settings.input = "gaze"; saveSettings(); buildTray(); send("settings", settings); sendPanel("settings", settings); } },
     { type: "separator" },
     { label: "Red dot — click with a raised finger", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
     { label: "Mouse cursor follows my eyes", type: "radio", checked: settings.mode === "cursor", click: () => setMode("cursor") },
