@@ -74,7 +74,18 @@ TRAINING (makes it more accurate the more you do)
   - Every 45 targets it asks you to sit back, lean in or move a little, so it learns to cope with that.
   - After about 100 targets a personal neural network joins in and keeps improving with more data.
   - It never stops by itself: press Esc or "Stop training" when you want. Everything is saved
-    straight into Gaze Clicker. Come back and train more any time; it builds on what's there.
+    straight into Gaze Clicker (every 20 targets and when you stop). Next time it carries on from
+    where you left off: total targets, accuracy history and weak spots are kept.
+  - Practise one area: drag a loop around it with the mouse (e.g. the taskbar). Targets then only
+    appear inside it until you press "Whole screen".
+  - Full calibration keeps your training data. "Clear training" in the control panel removes it
+    (click twice to confirm) - useful if you move the camera somewhere new for good.
+
+DOUBLE-BLINK TRAINING
+  Control panel > "Train double-blink". It alternates "Double-blink now" with "Blink once normally"
+  and "Just relax", shows a tick or cross after each one, and tunes the detector so your
+  double-blinks click and ordinary blinks don't. Endless - press Esc or Stop when you're happy.
+  Recordings are kept, so it keeps improving each time.
 
 GAZE AI
   Gaze Clicker also runs a pre-trained gaze AI (MobileOne-S0 trained on the Gaze360 dataset,

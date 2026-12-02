@@ -132,7 +132,7 @@ let fitTimer = 0, quickFits = 0;
 function fitSoon(ms = 2500) { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitAsync(++quickFits % 10 === 0), ms); }
 function predict(r) { return predictAny(model, r, epoch) || [gaze.x, gaze.y]; }
 function trimSamples() {
-  const MAX = 24000;
+  const MAX = 36000;
   if (samples.length <= MAX) return;
   const extra = s => s.kind === "click" || s.kind === "train";
   const fixed = samples.filter(s => !extra(s)), more = samples.filter(extra);
@@ -195,7 +195,8 @@ function onBlinkFrame(b, t) {
       const win = settings.win;
       if (dur > B.minDur && dur < B.maxDur) {
         blinks = blinks.filter(x => t - x < win); blinks.push(t);
-        if (blinks.length >= 2 && t > cooldownUntil && !calibrating && model && !paused) {
+        if (blinks.length >= 2 && BT.on) { BT.liveHits.push(t); blinks = []; }
+        else if (blinks.length >= 2 && t > cooldownUntil && !calibrating && model && !paused && !TR.on) {
           const p = hold || gaze; onDoubleBlink({ ...p }); blinks = []; cooldownUntil = t + 900;
         } else settleUntil = Math.max(settleUntil, t + win * 0.6); // keep the dot parked for the 2nd blink
       } else blinks = [];
@@ -453,7 +454,10 @@ async function calibrate(kind = "full") {
     }
     cDot.style.display = "";
     if (kind === "full") {
-      samples = []; corrections = []; epoch = 0; model = null;
+      // keep everything you've trained by clicking; the fresh calibration gets its own camera mapping
+      samples = samples.filter(s => s.kind === "train" || s.kind === "click");
+      epoch = samples.length ? Math.max(...samples.map(s => s.ep || 0)) + 1 : 0;
+      corrections = []; model = null;
       await stepEyes("Step 1 of 4");
       await stepHead("Step 2 of 4");
       msg.textContent = "Training on your eyes…"; msg.style.display = "block";
@@ -519,8 +523,8 @@ function watchMovement(r, now) {
 // Targets appear all over the screen. You look at one and click it; the frames from just before the
 // click are labelled with the target's exact position. Each target is scored BEFORE it's learned from,
 // so the accuracy shown is honest. Runs until you press Esc or Stop.
-const TR = { on: false, started: false, n: 0, target: null, shownAt: 0, frames: [], errs: [], spark: [],
-             cells: null, sinceFit: 0, fitBusy: false, firstErr: null, promptTimer: 0 };
+const TR = { on: false, started: false, n: 0, total: 0, target: null, shownAt: 0, frames: [], errs: [], spark: [],
+             cells: null, sinceFit: 0, fitBusy: false, firstErr: null, promptTimer: 0, region: null, down: null };
 const T_COLS = 8, T_ROWS = 5;
 const POSTURES = ["Sit back a little further from the screen", "Lean in a little closer", "Sit normally again",
                   "Move your head a little to the left", "Move your head a little to the right", "Sit normally again",
@@ -529,17 +533,46 @@ function trainCells() {
   if (!TR.cells) TR.cells = Array.from({ length: T_COLS * T_ROWS }, () => ({ n: 0, err: 120 }));
   return TR.cells;
 }
+function inPoly(x, y, P) {
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++)
+    if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c;
+  return c;
+}
+function cellOf(x, y) {
+  const W = innerWidth, H = innerHeight;
+  return clamp(Math.floor(y / H * T_ROWS), 0, T_ROWS - 1) * T_COLS + clamp(Math.floor(x / W * T_COLS), 0, T_COLS - 1);
+}
 function pickTarget() {
+  const W = innerWidth, H = innerHeight, E = 18;   // keep the whole target on screen
+  const clear = (x, y) => !(y < 75 && Math.abs(x - W / 2) < 340);
+  // focus area drawn by you: targets only inside it
+  if (TR.region) {
+    const R = TR.region, xs = R.map(p => p[0]), ys = R.map(p => p[1]);
+    const x0 = Math.max(E, Math.min(...xs)), x1 = Math.min(W - E, Math.max(...xs)), y0 = Math.max(E, Math.min(...ys)), y1 = Math.min(H - E, Math.max(...ys));
+    for (let k = 0; k < 300; k++) {
+      const x = x0 + Math.random() * (x1 - x0), y = y0 + Math.random() * (y1 - y0);
+      if (inPoly(x, y, R) && clear(x, y)) return { x, y, cell: cellOf(x, y) };
+    }
+  }
+  // 18% of targets hug the very edges and corners (taskbar, window edges)
+  if (Math.random() < 0.18) {
+    for (let k = 0; k < 20; k++) {
+      const side = Math.floor(Math.random() * 4), band = E + Math.random() * 0.025 * Math.min(W, H);
+      const x = side === 0 ? band : side === 1 ? W - band : E + Math.random() * (W - 2 * E);
+      const y = side === 2 ? band : side === 3 ? H - band : E + Math.random() * (H - 2 * E);
+      if (clear(x, y)) return { x, y, cell: cellOf(x, y) };
+    }
+  }
   const cells = trainCells();
   let best = 0, bs = -1;
   cells.forEach((c, i) => { const sc = (1 + c.err / 80) / (1 + c.n / 4) + Math.random() * 0.35; if (sc > bs) { bs = sc; best = i; } });
   const cx = best % T_COLS, cy = Math.floor(best / T_COLS);
-  const W = innerWidth, H = innerHeight, mx = 0.02 * W, my = 0.03 * H;
+  const mx = 0.02 * W, my = 0.03 * H;
   const cw = (W - 2 * mx) / T_COLS, ch = (H - 2 * my) / T_ROWS;
   let x = mx + (cx + Math.random()) * cw, y = my + (cy + Math.random()) * ch;
-  // keep clear of the stats bar
-  if (y < 70 && Math.abs(x - W / 2) < 330) y = 70 + Math.random() * 40;
-  return { x, y, cell: best };
+  if (!clear(x, y)) y = 80 + Math.random() * 40;
+  return { x: clamp(x, E, W - E), y: clamp(y, E, H - E), cell: best };
 }
 function showTarget() {
   TR.target = pickTarget();
@@ -556,8 +589,9 @@ function trainStats() {
   const last = TR.errs.slice(-30), cur = last.length ? Math.round(median(last)) : null;
   const pct = v => Math.round(100 * v / Math.hypot(innerWidth, innerHeight) * 10) / 10;
   $("tStats").innerHTML = "";
-  const parts = [`${TR.n} targets`, cur === null ? "accuracy: measuring…" : `accuracy now ${cur}px (${pct(cur)}% of screen)`];
-  if (TR.firstErr !== null && cur !== null) parts.push(`started at ${TR.firstErr}px`);
+  const parts = [`${TR.n} this session · ${TR.total} total`, cur === null ? "accuracy: measuring…" : `accuracy now ${cur}px (${pct(cur)}% of screen)`];
+  if (TR.firstErr !== null && cur !== null) parts.push(`first ever ${TR.firstErr}px`);
+  $("tRegion").style.display = TR.region ? "inline-block" : "none";
   $("tStats").textContent = parts.join(" · ");
   // sparkline of accuracy (lower is better)
   const c = $("tSpark"), g = c.getContext("2d"); g.clearRect(0, 0, c.width, c.height);
@@ -573,12 +607,13 @@ async function trainRefit(select) {
   try { trimSamples(); await fitAsync(select); } finally { TR.fitBusy = false; }
 }
 function startTraining() {
-  if (TR.on) return;
+  if (TR.on || BT.on) return;
   if (calibrating || paused) { toast(paused ? "Resume first (Ctrl+Alt+P)." : "Finish calibrating first."); return; }
   if (!model) { toast("Do a Full calibration first, then train."); return; }
   closeZoom();
-  Object.assign(TR, { on: true, started: false, n: 0, frames: [], errs: [], spark: [], sinceFit: 0, firstErr: null });
+  Object.assign(TR, { on: true, started: false, n: 0, frames: [], errs: [], sinceFit: 0, down: null });   // total, map, history and focus area carry on
   $("train").style.display = "block"; $("tHelp").style.display = "block"; $("tTarget").style.display = "none";
+  drawRegion();
   dot.style.display = "none";
   G.training(true); G.state({ calibrating, paused, ready: !!model, training: true });
   trainStats();
@@ -594,15 +629,46 @@ async function stopTraining() {
   revealDot();
   const last = TR.errs.slice(-30);
   const sc = model?.scores ? ` [test errors: ${Object.entries(model.scores).map(([k, v]) => `${k} ${v}px`).join(", ")}]` : "";
-  setStatus(`Training saved: ${TR.n} targets` + (last.length ? ` · accuracy ${TR.firstErr}px → ${Math.round(median(last))}px` : "") + ` · using ${model?.kind}${sc}`);
+  setStatus(`Training saved: ${TR.n} targets this session, ${TR.total} in total` + (last.length ? ` · accuracy ${TR.firstErr}px (first ever) → ${Math.round(median(last))}px now` : "") + ` · using ${model?.kind}${sc}`);
 }
 $("tStop").addEventListener("mousedown", e => { e.stopPropagation(); stopTraining(); });
+$("tRegion").addEventListener("mousedown", e => { e.stopPropagation(); TR.region = null; drawRegion(); trainStats(); trainPrompt("Targets anywhere on the screen again", 2500); });
+const tDraw = $("tDraw");
+function drawRegion(live) {
+  tDraw.width = innerWidth; tDraw.height = innerHeight;
+  const g = tDraw.getContext("2d"); g.clearRect(0, 0, tDraw.width, tDraw.height);
+  const P = live || TR.region; if (!P || P.length < 2) return;
+  g.beginPath(); P.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+  if (!live) { g.closePath(); g.fillStyle = "#e5192b14"; g.fill(); }
+  g.setLineDash(live ? [] : [10, 8]); g.lineWidth = 3; g.strokeStyle = "#e5192b"; g.stroke();
+}
 $("train").addEventListener("mousedown", e => {
   if (!TR.on || e.button !== 0) return;
+  TR.down = { x: e.clientX, y: e.clientY, t: performance.now(), path: [[e.clientX, e.clientY]], drawing: false };
+});
+$("train").addEventListener("mousemove", e => {
+  const D = TR.down; if (!TR.on || !D) return;
+  if (!D.drawing && Math.hypot(e.clientX - D.x, e.clientY - D.y) > 18) D.drawing = true;
+  if (D.drawing) { D.path.push([e.clientX, e.clientY]); drawRegion(D.path); }
+});
+$("train").addEventListener("mouseup", e => {
+  const D = TR.down; TR.down = null;
+  if (!TR.on || !D || e.button !== 0) return;
+  if (D.drawing) {
+    const xs = D.path.map(p => p[0]), ys = D.path.map(p => p[1]);
+    if (D.path.length > 8 && Math.max(...xs) - Math.min(...xs) > 50 && Math.max(...ys) - Math.min(...ys) > 30) {
+      TR.region = D.path; trainPrompt("Focus area set — targets will appear inside it. “Whole screen” undoes it.", 3500);
+      if (TR.started) showTarget();
+    }
+    drawRegion(); trainStats(); return;
+  }
+  trainClick(D.x, D.y, D.t);
+});
+function trainClick(cx, cy, now) {
   if (!TR.started) { TR.started = true; $("tHelp").style.display = "none"; $("tTarget").style.display = "block"; showTarget(); return; }
-  const now = performance.now(), tg = TR.target;
-  if (Math.hypot(e.clientX - tg.x, e.clientY - tg.y) > 34) { $("tTarget").classList.add("miss"); return; }
-  // frames where your eyes were on the target: after it appeared (+300ms for the eyes to arrive), up to the click
+  const tg = TR.target;
+  if (Math.hypot(cx - tg.x, cy - tg.y) > 34) { $("tTarget").classList.add("miss"); return; }
+  // frames where your eyes were on the target: after it appeared (+250ms for the eyes to arrive), up to the click
   const from = Math.max(TR.shownAt + 250, now - 900);
   const got = TR.frames.filter(f => f.t >= from && f.t <= now - 30 && !f.fz).map(f => f.r);
   if (got.length < 2) {
@@ -615,19 +681,129 @@ $("train").addEventListener("mousedown", e => {
     const err = Math.hypot(median(P.map(p => p[0])) - tg.x, median(P.map(p => p[1])) - tg.y);
     TR.errs.push(err);
     const cell = trainCells()[tg.cell]; cell.n++; cell.err = cell.err * 0.6 + err * 0.4;
-    if (TR.errs.length === 15 || TR.firstErr === null) TR.firstErr = Math.round(median(TR.errs));
-    if (TR.errs.length % 10 === 0) { TR.spark.push(median(TR.errs.slice(-30))); if (TR.spark.length > 60) TR.spark.shift(); }
-    // then learn from it (up to 12 frames, evenly spread)
-    const step = Math.max(1, got.length / 12);
-    for (let i = 0; i < got.length && i / step < 12; i += step) samples.push({ r: got[Math.floor(i)], x: tg.x, y: tg.y, w: 1, ep: epoch, kind: "train" });
-    TR.n++; TR.sinceFit++;
+    if (TR.firstErr === null && TR.errs.length >= 5) TR.firstErr = Math.round(median(TR.errs));
+    if (TR.errs.length % 10 === 0) { TR.spark.push(median(TR.errs.slice(-30))); if (TR.spark.length > 80) TR.spark.shift(); }
+    // then learn from it (up to 10 frames, evenly spread)
+    const step = Math.max(1, got.length / 10);
+    for (let i = 0; i < got.length && i / step < 10; i += step) samples.push({ r: got[Math.floor(i)], x: tg.x, y: tg.y, w: 1, ep: epoch, kind: "train" });
+    TR.n++; TR.total++; TR.sinceFit++;
     if (TR.sinceFit >= 15) { TR.sinceFit = 0; trainRefit(TR.n % 90 < 15); }
-    if (TR.n % 60 === 0) saveCalSoon(500);
-    if (TR.n % 45 === 0) trainPrompt(POSTURES[(TR.n / 45 - 1) % POSTURES.length]);
+    if (TR.n % 20 === 0) saveCalSoon(300);                    // saved often, nothing lost
+    if (TR.n % 45 === 0) trainPrompt(POSTURES[(TR.total / 45 - 1 + POSTURES.length * 10) % POSTURES.length | 0]);
   }
   trainStats();
   showTarget();
-});
+}
+
+// ---------- endless double-blink training ----------
+// Alternates "double-blink now" with "blink once normally" / "just relax", records your eyelid signal,
+// and tunes the detector so it catches your double-blinks but ignores ordinary blinks.
+// Live ✓/✗ after every try. Runs until you stop; every recording is kept for next time.
+const BT = { on: false, traces: [], liveHits: [], results: [], k: 0 };
+function simDetect(tr, P, win, startT) {
+  let base = median(tr.slice(0, 8).map(p => p[1])), prev = tr[0][1], phase = "open", onsetAt = 0, closedAt = 0, settle = 0, bl = [], hits = 0;
+  for (const [t, b] of tr) {
+    const rel = b - base, rising = b - prev; prev = b;
+    if (phase === "open") {
+      if (rel > P.onset && (rising > 0.05 || rel > P.close * 0.85)) { phase = "closing"; onsetAt = t; }
+      else if (t >= settle) { base += 0.04 * (b - base); base = Math.min(base, 0.55); }
+    } else if (phase === "closing") {
+      if (rel > P.close) { phase = "closed"; closedAt = t; }
+      else if (rel < P.onset * 0.6 || t - onsetAt > 300) { phase = "open"; settle = t + 120; }
+    } else {
+      if (rel < P.reopen) {
+        phase = "open"; settle = t + 260;
+        const dur = t - closedAt;
+        if (dur > P.minDur && dur < P.maxDur) {
+          bl = bl.filter(x => t - x < win); bl.push(t);
+          if (bl.length >= 2) { if (t >= startT) hits++; bl = []; } else settle = Math.max(settle, t + win * 0.6);
+        } else bl = [];
+      } else if (t - closedAt > 1500) { phase = "open"; settle = t + 300; bl = []; }
+    }
+  }
+  return hits;
+}
+function judge(x, P, win) { const h = simDetect(x.tr, P, win, x.start); return x.type === "pos" ? h > 0 : h === 0; }
+function tuneBlink() {
+  const pos = BT.traces.filter(x => x.type === "pos"), neg = BT.traces.filter(x => x.type === "neg");
+  if (pos.length < 3) return null;
+  const depth = median(pos.map(x => { const v = x.tr.map(p => p[1]).sort((a, b) => a - b); return v[v.length - 1] - v[Math.floor(v.length * 0.2)]; }));
+  let best = null;
+  for (const f of [0.3, 0.4, 0.5, 0.6, 0.7]) for (const maxDur of [250, 350, 450, 600, 800]) for (const minDur of [15, 30, 60]) for (let win = 400; win <= 1200; win += 100) {
+    const close = clamp(depth * f, 0.08, 0.6), P = { close, onset: close * 0.4, reopen: close * 0.45, minDur, maxDur };
+    const tp = pos.filter(x => judge(x, P, win)).length / pos.length;
+    const fp = neg.length ? neg.filter(x => !judge(x, P, win)).length / neg.length : 0;
+    const score = tp - 1.5 * fp - win / 20000 - Math.abs(f - 0.5) / 50;
+    if (!best || score > best.score) best = { score, P, win, tp, fp };
+  }
+  return best;
+}
+function btStats() {
+  const pos = BT.traces.filter(x => x.type === "pos"), neg = BT.traces.filter(x => x.type === "neg");
+  const P = { ...B }, win = settings.win;
+  const tp = pos.filter(x => judge(x, P, win)).length, fp = neg.filter(x => !judge(x, P, win)).length;
+  $("btStats").textContent = `With current settings: catches ${tp}/${pos.length} double‑blinks · ${fp}/${neg.length} accidental clicks from normal blinks · ${BT.traces.length} recordings saved`;
+}
+function btChip(ok, label) {
+  const c = document.createElement("span"); c.className = ok ? "ok" : "bad"; c.textContent = (ok ? "✓ " : "✗ ") + label;
+  const row = $("btChips"); row.appendChild(c); while (row.children.length > 12) row.firstChild.remove();
+}
+const BT_STEPS = [
+  { type: "pos", text: "Double‑blink now", sub: "the way you’ll do it to click" },
+  { type: "pos", text: "Double‑blink now", sub: "" },
+  { type: "neg", text: "Blink once, normally", sub: "this one should NOT click" },
+  { type: "pos", text: "Double‑blink now", sub: "" },
+  { type: "neg", text: "Just relax and look at the dot", sub: "blink naturally if you need to" },
+  { type: "pos", text: "Double‑blink now", sub: "a bit faster this time" },
+  { type: "neg", text: "Blink once, normally", sub: "" },
+  { type: "pos", text: "Double‑blink now", sub: "a bit slower this time" }
+];
+async function startBlinkTraining() {
+  if (BT.on || TR.on) return;
+  if (calibrating || paused) { toast(paused ? "Resume first (Ctrl+Alt+P)." : "Finish calibrating first."); return; }
+  BT.on = true; closeZoom(); dot.style.display = "none";
+  $("bt").style.display = "block"; $("btChips").innerHTML = "";
+  G.training(true); G.state({ calibrating, paused, ready: !!model, training: true });
+  btStats();
+  while (BT.on) {
+    const step = BT_STEPS[BT.k++ % BT_STEPS.length];
+    $("btDot").className = "wait"; $("btText").textContent = "Get ready…"; $("btSub").textContent = step.text;
+    blinkRec = [];
+    const t0 = performance.now();
+    while (BT.on && performance.now() - t0 < 1300) await wait(50);
+    if (!BT.on) break;
+    if (!faceVisible()) { $("btText").textContent = "Can’t see your face — look at the screen"; await waitForFace(); continue; }
+    const start = performance.now(); BT.liveHits = [];
+    $("btDot").className = "go"; $("btText").textContent = step.text; $("btSub").textContent = step.sub;
+    while (BT.on && performance.now() - start < 2600) await wait(50);
+    const tr = blinkRec.map(([t, b]) => [Math.round(t), +b.toFixed(4)]); blinkRec = null;
+    if (!BT.on || tr.length < 15) continue;
+    const x = { type: step.type, tr, start: Math.round(start) };
+    BT.traces.push(x); if (BT.traces.length > 150) BT.traces.shift();
+    const live = BT.liveHits.length > 0, ok = step.type === "pos" ? live : !live;
+    btChip(ok, step.type === "pos" ? (live ? "clicked" : "missed") : (live ? "clicked by mistake" : "ignored"));
+    if (BT.traces.length % 4 === 0) {
+      const t = tuneBlink();
+      if (t) { Object.assign(B, t.P); settings = await G.setSettings({ win: t.win }); }
+      saveCalSoon(300);
+    }
+    btStats();
+  }
+}
+async function stopBlinkTraining() {
+  if (!BT.on) return;
+  BT.on = false; blinkRec = null;
+  const t = tuneBlink();
+  if (t) { Object.assign(B, t.P); settings = await G.setSettings({ win: t.win }); }
+  $("bt").style.display = "none";
+  G.training(false); G.state({ calibrating, paused, ready: !!model, training: false });
+  saveCal();
+  if (model) revealDot();
+  const pos = BT.traces.filter(x => x.type === "pos").length, neg = BT.traces.filter(x => x.type === "neg").length;
+  setStatus(t ? `Double‑blink tuned on ${pos + neg} recordings: catches ${Math.round(t.tp * 100)}% of double‑blinks, ${Math.round(t.fp * 100)}% accidental clicks from normal blinks.`
+              : "Double‑blink training stopped — do a few more double‑blinks next time so it can tune.");
+}
+$("btStop").addEventListener("mousedown", e => { e.stopPropagation(); stopBlinkTraining(); });
 
 // ---------- save / load calibration ----------
 let saveTimer = 0;
@@ -638,6 +814,8 @@ function saveCal() {
   const W = innerWidth, H = innerHeight;
   const data = {
     v: 2, epoch, B: { ...B }, base,
+    training: { total: TR.total, cells: TR.cells, spark: TR.spark, firstErr: TR.firstErr, region: TR.region },
+    blinkTraces: BT.traces.slice(-150),
     samples: samples.map(s => ({ r: s.r, x: s.x / W, y: s.y / H, w: s.w, ep: s.ep, kind: s.kind })),
     corrections: corrections.map(c => ({ x: c.x / W, y: c.y / H, dx: c.dx / W, dy: c.dy / H }))
   };
@@ -654,6 +832,9 @@ async function loadCalFrom(getter) {
     if (d.B) Object.assign(B, d.B);
     if (typeof d.base === "number") base = d.base;
     epoch = d.epoch || 0;
+    if (d.training) Object.assign(TR, { total: d.training.total || 0, cells: d.training.cells || null, spark: d.training.spark || [],
+                                        firstErr: d.training.firstErr ?? null, region: d.training.region || null });
+    if (Array.isArray(d.blinkTraces)) BT.traces = d.blinkTraces;
     samples = d.samples.map(s => ({ r: s.r, x: s.x * W, y: s.y * H, w: s.w || 1, ep: s.ep ?? 0, kind: s.kind || "grid" }));
     corrections = (d.corrections || []).map(c => ({ x: c.x * W, y: c.y * H, dx: c.dx * W, dy: c.dy * H }));
     await fitAsync();
@@ -764,7 +945,13 @@ G.on("hotkey", async k => {
     await calibrate(CAL[k]); showCam(); return;
   }
   if (k === "train") { TR.on ? stopTraining() : startTraining(); return; }
-  if (k === "stop-training") { stopTraining(); return; }
+  if (k === "stop-training") { BT.on ? stopBlinkTraining() : stopTraining(); return; }
+  if (k === "train-blink") { BT.on ? stopBlinkTraining() : startBlinkTraining(); return; }
+  if (k === "clear-training") {
+    samples = samples.filter(s => s.kind !== "train" && s.kind !== "click");
+    Object.assign(TR, { total: 0, cells: null, spark: [], firstErr: null, region: null });
+    await fitAsync(true); saveCal(); setStatus("Training data cleared. Calibration kept."); return;
+  }
   if (k === "clear-nudges") { corrections = []; saveCal(); toast("Fine‑tune nudges cleared."); return; }
 });
 G.on("settings", s => { settings = s; showCam(); if (!settings.zoom) closeZoom(); });

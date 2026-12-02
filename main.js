@@ -167,7 +167,8 @@ function createOverlay() {
   screen.on("display-metrics-changed", refit);
   screen.on("display-added", refit);
   screen.on("display-removed", refit);
-  setInterval(() => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(true, "screen-saver"); }, 5000);
+  // stay above the taskbar: Windows lifts the taskbar whenever it's touched, so re-assert every second
+  setInterval(() => { if (win && !win.isDestroyed()) { win.setAlwaysOnTop(true, "screen-saver", 1); win.moveTop(); } }, 1000);
 }
 
 // ---------- IPC from the overlay ----------
@@ -361,6 +362,7 @@ function buildTray() {
     { label: "Quick re‑centre  (Ctrl+Alt+R)", click: () => send("hotkey", "recentre") },
     { label: "Full calibration  (Ctrl+Alt+C)", click: () => send("hotkey", "recalibrate") },
     { label: "Train by clicking targets  (Ctrl+Alt+T)", click: () => send("hotkey", "train") },
+    { label: "Train double‑blink", click: () => send("hotkey", "train-blink") },
     { type: "separator" },
     { label: "Red dot — click on double‑blink", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
     { label: "Mouse cursor follows my eyes", type: "radio", checked: settings.mode === "cursor", click: () => setMode("cursor") },

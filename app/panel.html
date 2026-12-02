@@ -45,7 +45,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
   <div class="grid">
     <button data-act="cal-eyes">Eyes<small>25 dots, ~40 s</small></button>
     <button data-act="cal-head">Head movement<small>~25 s</small></button>
-    <button data-act="cal-blink">Double‑blink<small>~20 s</small></button>
+    <button data-act="train-blink" id="blinkBtn">Train double‑blink<small>Endless · stop when happy</small></button>
     <button data-act="cal-check">Accuracy check<small>~10 s</small></button>
   </div>
   <button class="big" data-act="cal-full" style="margin-top:8px">Full calibration<small>Everything from scratch, ~1.5 min</small></button>
@@ -67,6 +67,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
   <div class="row" style="margin-top:6px">
     <button data-act="pause" id="pauseBtn">Pause</button>
     <button data-act="clear-nudges">Clear nudges</button>
+    <button id="clearTrain">Clear training</button>
     <button id="upd">Check for updates</button>
   </div>
 </section>
@@ -88,6 +89,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
     $("pauseBtn").textContent = state.paused ? "Resume" : "Pause";
     $("led").className = state.paused ? "paused" : "";
     $("trainBtn").disabled = state.calibrating || state.paused || !state.ready;
+    $("blinkBtn").disabled = state.calibrating || state.paused;
     document.querySelectorAll("[data-act^=cal-],[data-act=recentre]").forEach(b => {
       b.disabled = state.calibrating || state.paused || (!state.ready && b.dataset.act !== "cal-full" && b.dataset.act !== "cal-blink");
     });
@@ -101,6 +103,13 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
   }));
   $("login").addEventListener("change", async e => { e.target.checked = await G.setLogin(e.target.checked); });
   $("upd").addEventListener("click", () => G.checkUpdates());
+  // two clicks to confirm, so training isn't wiped by accident
+  let armed = 0;
+  $("clearTrain").addEventListener("click", () => {
+    if (Date.now() - armed < 4000) { G.action("clear-training"); $("clearTrain").textContent = "Clear training"; armed = 0; return; }
+    armed = Date.now(); $("clearTrain").textContent = "Click again to clear";
+    setTimeout(() => { if (Date.now() - armed >= 4000) $("clearTrain").textContent = "Clear training"; }, 4100);
+  });
 
   G.on("settings", s => { settings = s; render(); });
   G.on("status", t => { $("status").textContent = t; });
