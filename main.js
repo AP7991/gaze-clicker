@@ -221,8 +221,19 @@ ipcMain.handle("capture", async (_e, r) => {
     return img.crop({ x: Math.round(r.x * k), y: Math.round(r.y * k), width: Math.round(r.width * k), height: Math.round(r.height * k) }).toDataURL();
   } catch { return null; }
 });
+// training mode: the overlay takes mouse clicks (targets) and Esc stops it
+let trainEsc = false;
+ipcMain.on("training", (_e, on) => {
+  if (!win || win.isDestroyed()) return;
+  win.setIgnoreMouseEvents(!on);
+  if (on && !trainEsc) trainEsc = globalShortcut.register("Escape", () => send("hotkey", "stop-training"));
+  if (!on && trainEsc) { globalShortcut.unregister("Escape"); trainEsc = false; }
+  if (on && panel && !panel.isDestroyed() && panel.isVisible()) { panelWasOpen = true; panel.hide(); }
+  if (!on && panelWasOpen) { panelWasOpen = false; if (panel && !panel.isDestroyed()) panel.showInactive(); }
+});
 let escRegistered = false;
 ipcMain.on("zoom-open", (_e, open) => {
+  if (trainEsc) return;
   if (open && !escRegistered) escRegistered = globalShortcut.register("Escape", () => send("hotkey", "cancel-zoom"));
   if (!open && escRegistered) { globalShortcut.unregister("Escape"); escRegistered = false; }
 });
@@ -246,6 +257,7 @@ function registerHotkeys() {
   reg("CommandOrControl+Alt+P", () => send("hotkey", "pause"));
   reg("CommandOrControl+Alt+C", () => send("hotkey", "recalibrate"));
   reg("CommandOrControl+Alt+R", () => send("hotkey", "recentre"));
+  reg("CommandOrControl+Alt+T", () => send("hotkey", "train"));
   reg("CommandOrControl+Alt+G", () => showPanel());
   reg("CommandOrControl+Alt+M", () => setMode(settings.mode === "dot" ? "cursor" : "dot"));
   reg("CommandOrControl+Alt+Z", () => toggle("zoom", "Zoom‑to‑click"));
@@ -348,6 +360,7 @@ function buildTray() {
     { label: paused ? "Resume  (Ctrl+Alt+P)" : "Pause  (Ctrl+Alt+P)", click: () => send("hotkey", "pause") },
     { label: "Quick re‑centre  (Ctrl+Alt+R)", click: () => send("hotkey", "recentre") },
     { label: "Full calibration  (Ctrl+Alt+C)", click: () => send("hotkey", "recalibrate") },
+    { label: "Train by clicking targets  (Ctrl+Alt+T)", click: () => send("hotkey", "train") },
     { type: "separator" },
     { label: "Red dot — click on double‑blink", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
     { label: "Mouse cursor follows my eyes", type: "radio", checked: settings.mode === "cursor", click: () => setMode("cursor") },

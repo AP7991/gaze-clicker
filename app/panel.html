@@ -40,6 +40,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
 
 <section>
   <h2>CALIBRATION</h2>
+  <button class="big pri" data-act="train" id="trainBtn" style="background:#e5192b;border-color:#e5192b">Train it — click targets, endless<small style="color:#ffd9dc">Every click makes it more accurate. Esc stops whenever you want.</small></button>
   <button class="big pri" data-act="recentre">Quick re‑centre · 5 seconds<small>Use this after moving the camera, the laptop screen or your seat</small></button>
   <div class="grid">
     <button data-act="cal-eyes">Eyes<small>25 dots, ~40 s</small></button>
@@ -71,7 +72,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
 </section>
 
 <div class="keys">
-  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> re‑centre · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> pause ·
+  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> train · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> re‑centre · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> pause ·
   <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←↑→↓</kbd> nudge the dot · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd> this window<br>
   Closing this window keeps Gaze Clicker running (red dot icon by the clock).
 </div>
@@ -86,6 +87,7 @@ kbd{font:11px/1 "Segoe UI",sans-serif;border:1px solid var(--line);border-bottom
     document.querySelectorAll("input[name=mode]").forEach(i => { i.checked = settings.mode === i.value; });
     $("pauseBtn").textContent = state.paused ? "Resume" : "Pause";
     $("led").className = state.paused ? "paused" : "";
+    $("trainBtn").disabled = state.calibrating || state.paused || !state.ready;
     document.querySelectorAll("[data-act^=cal-],[data-act=recentre]").forEach(b => {
       b.disabled = state.calibrating || state.paused || (!state.ready && b.dataset.act !== "cal-full" && b.dataset.act !== "cal-blink");
     });

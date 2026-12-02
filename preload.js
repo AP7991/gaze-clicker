@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("gaze", {
   status: text => ipcRenderer.send("status", text),
   paused: v => ipcRenderer.send("paused", v),
   state: st => ipcRenderer.send("state", st),
+  training: on => ipcRenderer.send("training", on),
   // control panel
   action: name => ipcRenderer.send("action", name),
   getVersion: () => ipcRenderer.invoke("get-version"),

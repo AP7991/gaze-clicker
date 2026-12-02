@@ -37,6 +37,20 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 #zoom img{display:block;width:100%;height:100%;image-rendering:auto}
 #zoomCap{position:fixed;z-index:23;display:none;background:#16181ce8;color:#fff;padding:6px 14px;border-radius:16px;font-size:14px;white-space:nowrap;transform:translateX(-50%)}
 #start{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border-radius:14px;box-shadow:0 10px 50px #0004;padding:22px 28px;font-size:17px;z-index:60;display:none;max-width:560px;text-align:center}
+#train{position:fixed;inset:0;background:#f4f5f7;z-index:35;display:none;cursor:crosshair}
+#tTarget{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid var(--red);background:#fff;pointer-events:none}
+#tTarget::after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--ink)}
+#tTarget.pop{animation:tpop .35s ease-out}
+@keyframes tpop{from{transform:scale(2.2);opacity:.2}to{transform:scale(1);opacity:1}}
+#tTarget.miss{border-color:#e08a00}
+#tBar{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:14px;background:#fff;border-radius:12px;box-shadow:0 2px 16px #0002;padding:8px 10px 8px 16px;font-size:14px;cursor:default;white-space:nowrap}
+#tBar b{font-size:15px}
+#tStats{color:#333}
+#tStats em{font-style:normal;color:var(--mute)}
+#tSpark{width:150px;height:30px}
+#tStop{font:inherit;font-weight:600;border:0;border-radius:8px;background:var(--ink);color:#fff;padding:8px 14px;cursor:pointer}
+#tPrompt{position:absolute;left:50%;bottom:7%;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:22px;padding:12px 22px;border-radius:12px;display:none;pointer-events:none}
+#tHelp{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border-radius:14px;box-shadow:0 10px 40px #0003;padding:22px 26px;max-width:560px;font-size:17px;line-height:1.5;text-align:center;pointer-events:none}
 </style>
 </head>
 <body>
@@ -46,6 +60,12 @@ body.capturing #dot,body.capturing #toast,body.capturing #camWrap,body.capturing
 <div id="zoomCap">Look at the exact spot · double‑blink to click · look away or Esc to cancel</div>
 <div id="cal"><div class="c" id="calDot"></div><div id="calHint"></div><div id="calMsg"></div></div>
 <div id="faceInd"></div>
+<div id="train">
+  <div id="tBar"><b>Training</b><span id="tStats">Look at the target, then click it</span><canvas id="tSpark" width="300" height="60"></canvas><button id="tStop">Stop training</button></div>
+  <div id="tTarget"></div>
+  <div id="tPrompt"></div>
+  <div id="tHelp"><b>Endless training</b><br>Look straight at each target's centre, then click it with the mouse.<br>Every click teaches the tracker. Keep going as long as you like —<br>press <b>Esc</b> or <b>Stop training</b> whenever you want to finish.<br><span style="color:#6b7078">Click anywhere to start.</span></div>
+</div>
 <div id="camWrap"><video id="cam" playsinline muted></video></div>
 <div id="start"></div>
 <script type="module" src="renderer.js"></script>

@@ -237,13 +237,114 @@ function heldOutError(predict, test) {
   return e.length ? e[e.length >> 1] : 1e9;
 }
 
+
+// ---------- personal neural network (takes over once you've done enough click-training) ----------
+// Inputs: everything the other models use + detailed eye shape (+ the gaze AI's output and confidence).
+// 2 hidden layers, trained with Adam on your own clicks, early-stopped on targets it hasn't seen.
+const H1 = 48, H2 = 24;
+function rng(seed) { let x = (seed >>> 0) || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; }
+function mlpFeatures(r, off, useAI) {
+  const f = legacyFeatures(r, off, false);
+  for (let i = 0; i < 44; i++) f.push(r.lm ? r.lm[i] : 0);
+  if (useAI) { const a = r.ai; f.push(a[0], a[1], a[2] || 0, a[3] || 0); }
+  return f;
+}
+function layout(d) {
+  const o = { W1: 0 }; o.b1 = o.W1 + H1 * d; o.W2 = o.b1 + H1; o.b2 = o.W2 + H2 * H1; o.W3 = o.b2 + H2; o.b3 = o.W3 + 2 * H2; o.n = o.b3 + 2;
+  return o;
+}
+function forward(P, L, d, x, a1, a2, out) {
+  for (let i = 0; i < H1; i++) { let z = P[L.b1 + i]; const w = L.W1 + i * d; for (let j = 0; j < d; j++) z += P[w + j] * x[j]; a1[i] = Math.tanh(z); }
+  for (let i = 0; i < H2; i++) { let z = P[L.b2 + i]; const w = L.W2 + i * H1; for (let j = 0; j < H1; j++) z += P[w + j] * a1[j]; a2[i] = Math.tanh(z); }
+  for (let k = 0; k < 2; k++) { let z = P[L.b3 + k]; const w = L.W3 + k * H2; for (let j = 0; j < H2; j++) z += P[w + j] * a2[j]; out[k] = z; }
+}
+export function fitMLP(S0, prev = null, useAI = false) {
+  let S = S0.filter(s => s.r.lm && (!useAI || s.r.ai));
+  if (S.length < 1200) return null;
+  const exs = S.map(s => s.r.ex).sort((a, b) => a - b), eys = S.map(s => s.r.ey).sort((a, b) => a - b);
+  const off = { ex: exs[exs.length >> 1], ey: eys[eys.length >> 1] };
+  const X = S.map(s => mlpFeatures(s.r, off, useAI)), d = X[0].length, N = X.length;
+  const mu = new Array(d).fill(0), sd = new Array(d).fill(0);
+  for (const x of X) for (let j = 0; j < d; j++) mu[j] += x[j] / N;
+  for (const x of X) for (let j = 0; j < d; j++) sd[j] += (x[j] - mu[j]) ** 2 / N;
+  for (let j = 0; j < d; j++) sd[j] = Math.sqrt(sd[j]) || 1;
+  const Xn = X.map(x => Float64Array.from(x, (v, j) => Math.max(-6, Math.min(6, (v - mu[j]) / sd[j]))));
+  const ym = [0, 0], ys = [0, 0];
+  for (const s of S) { ym[0] += s.x / N; ym[1] += s.y / N; }
+  for (const s of S) { ys[0] += (s.x - ym[0]) ** 2 / N; ys[1] += (s.y - ym[1]) ** 2 / N; }
+  ys[0] = Math.sqrt(ys[0]) || 1; ys[1] = Math.sqrt(ys[1]) || 1;
+  // validation = ~10% of target positions (never trained on), for early stopping
+  const key = s => Math.round(s.x / 30) + "," + Math.round(s.y / 30);
+  const vset = new Set(); const seen = new Map();
+  S.forEach(s => { const k = key(s); if (!seen.has(k)) seen.set(k, seen.size); });
+  const isVal = i => seen.get(key(S[i])) % 10 === 7;
+  const tr = [], va = [];
+  for (let i = 0; i < N; i++) (isVal(i) ? va : tr).push(i);
+  if (tr.length < 800 || va.length < 50) return null;
+
+  const L = layout(d), rand = rng(N * 7919 + d);
+  let P = new Float64Array(L.n);
+  const warm = prev && prev.d === d && prev.useAI === useAI && prev.P?.length === L.n;
+  if (warm) P.set(prev.P);
+  else {
+    const init = (o, n, fan) => { const k = Math.sqrt(6 / fan); for (let i = 0; i < n; i++) P[o + i] = (rand() * 2 - 1) * k * 0.5; };
+    init(L.W1, H1 * d, d + H1); init(L.W2, H2 * H1, H1 + H2); init(L.W3, 2 * H2, H2 + 2);
+  }
+  const G = new Float64Array(L.n), m1 = new Float64Array(L.n), m2 = new Float64Array(L.n);
+  const a1 = new Float64Array(H1), a2 = new Float64Array(H2), out = new Float64Array(2), d2 = new Float64Array(H2), d1 = new Float64Array(H1);
+  const valErr = () => {
+    const e = [];
+    for (const i of va) { forward(P, L, d, Xn[i], a1, a2, out); e.push(Math.hypot(out[0] * ys[0] + ym[0] - S[i].x, out[1] * ys[1] + ym[1] - S[i].y)); }
+    e.sort((a, b) => a - b); return e[e.length >> 1];
+  };
+  let best = valErr(), bestP = P.slice(), bad = 0, step = 0;
+  const epochs = warm ? 14 : 45, lr = warm ? 1e-3 : 2.5e-3, B = 64, perEpoch = Math.min(tr.length, 8000), wd = 1e-4;
+  for (let ep = 0; ep < epochs; ep++) {
+    for (let i = tr.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [tr[i], tr[j]] = [tr[j], tr[i]]; }
+    for (let b0 = 0; b0 < perEpoch; b0 += B) {
+      G.fill(0);
+      const b1 = Math.min(perEpoch, b0 + B), nb = b1 - b0;
+      for (let t = b0; t < b1; t++) {
+        const i = tr[t], x = Xn[i];
+        forward(P, L, d, x, a1, a2, out);
+        const e0 = Math.max(-1, Math.min(1, out[0] - (S[i].x - ym[0]) / ys[0])), e1 = Math.max(-1, Math.min(1, out[1] - (S[i].y - ym[1]) / ys[1]));
+        G[L.b3] += e0; G[L.b3 + 1] += e1;
+        for (let j = 0; j < H2; j++) { G[L.W3 + j] += e0 * a2[j]; G[L.W3 + H2 + j] += e1 * a2[j]; d2[j] = (P[L.W3 + j] * e0 + P[L.W3 + H2 + j] * e1) * (1 - a2[j] * a2[j]); }
+        d1.fill(0);
+        for (let k = 0; k < H2; k++) { const g = d2[k], w = L.W2 + k * H1; G[L.b2 + k] += g; for (let j = 0; j < H1; j++) { G[w + j] += g * a1[j]; d1[j] += P[w + j] * g; } }
+        for (let k = 0; k < H1; k++) { const g = d1[k] * (1 - a1[k] * a1[k]), w = L.W1 + k * d; G[L.b1 + k] += g; for (let j = 0; j < d; j++) G[w + j] += g * x[j]; }
+      }
+      step++;
+      const c1 = 1 - 0.9 ** step, c2 = 1 - 0.999 ** step;
+      for (let q = 0; q < L.n; q++) {
+        const g = G[q] / nb + wd * P[q];
+        m1[q] = 0.9 * m1[q] + 0.1 * g; m2[q] = 0.999 * m2[q] + 0.001 * g * g;
+        P[q] -= lr * (m1[q] / c1) / (Math.sqrt(m2[q] / c2) + 1e-8);
+      }
+    }
+    const v = valErr();
+    if (v < best - 0.5) { best = v; bestP = P.slice(); bad = 0; } else if (++bad >= 6) break;
+  }
+  return { P: Array.from(bestP), d, mu, sd, ym, ys, off, useAI, val: best };
+}
+export function mlpPredict(M, r) {
+  if (M.useAI && !r.ai) return null;
+  const f = mlpFeatures(r, M.off, M.useAI), L = layout(M.d);
+  const x = Float64Array.from(f, (v, j) => Math.max(-6, Math.min(6, (v - M.mu[j]) / M.sd[j])));
+  const a1 = new Float64Array(H1), a2 = new Float64Array(H2), out = new Float64Array(2);
+  forward(M.P, L, M.d, x, a1, a2, out);
+  return [out[0] * M.ys[0] + M.ym[0], out[1] * M.ys[1] + M.ym[1]];
+}
+
 // Candidate models. "physics" ones handle head movement by geometry; "learned" ones are flexible.
 // The AI ones use the pre-trained gaze network's output (when it was running for most samples).
 const CANDIDATES = {
   "eye physics":      { fit: (S, prev) => fitModel(S, prev, "iris"), pred: (M, r, ep) => predictWith(M, r, ep), physics: true },
   "eye learned":      { fit: S => fitLegacy(S, false), pred: (M, r) => legacyPredict(M, r) },
   "AI physics":       { fit: (S, prev) => fitModel(S, prev, "ai"), pred: (M, r, ep) => predictWith(M, r, ep), physics: true, ai: true },
-  "AI + eye learned": { fit: S => fitLegacy(S, true), pred: (M, r) => legacyPredict(M, r), ai: true }
+  "AI + eye learned": { fit: S => fitLegacy(S, true), pred: (M, r) => legacyPredict(M, r), ai: true },
+  "personal neural net":      { fit: (S, prev) => fitMLP(S, prev, false), pred: (M, r) => mlpPredict(M, r), min: 1200 },
+  "personal neural net + AI": { fit: (S, prev) => fitMLP(S, prev, true), pred: (M, r) => mlpPredict(M, r), ai: true, min: 1200 }
 };
 
 // Fit every candidate on most calibration dots, test on dots they didn't see, keep the best.
@@ -252,7 +353,8 @@ export function fitBest(samples, prev = null, select = true) {
   const S = samples.filter(s => s.r && s.r.m);
   if (S.length < 40) return null;
   const aiShare = S.filter(s => s.r.ai).length / S.length;
-  const names = Object.keys(CANDIDATES).filter(n => !CANDIDATES[n].ai || aiShare > 0.8);
+  const withShape = S.filter(s => s.r.lm).length;
+  const names = Object.keys(CANDIDATES).filter(n => (!CANDIDATES[n].ai || aiShare > 0.8) && (!CANDIDATES[n].min || withShape >= CANDIDATES[n].min * 1.15));
   let choice = prev && !select && prev.kind && names.includes(prev.kind) ? prev.kind : null, scores = prev?.scores || null;
   if (!choice) {
     const key = s => Math.round(s.x / 30) + "," + Math.round(s.y / 30);
@@ -268,7 +370,8 @@ export function fitBest(samples, prev = null, select = true) {
       const best = Math.min(...Object.values(scores));
       // prefer a head-movement-proof (physics) model unless it's clearly worse
       const phys = names.filter(n => CANDIDATES[n].physics).sort((a, b) => scores[a] - scores[b])[0];
-      choice = phys && scores[phys] <= best * 1.1 ? phys : names.find(n => scores[n] === best);
+      const margin = S.length > 3000 ? 1.03 : 1.1;
+      choice = phys && scores[phys] <= best * margin ? phys : names.find(n => scores[n] === best);
     } else choice = "eye physics";
   }
   const C = CANDIDATES[choice];

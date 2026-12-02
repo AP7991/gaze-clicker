@@ -13,11 +13,13 @@ const canvas = new OffscreenCanvas(SIZE, SIZE);
 const ctx = canvas.getContext("2d", { willReadFrequently: true });
 const input = new Float32Array(3 * N);
 
+// expected angle and its spread (how sure the network is), both in radians
 function decode(logits) {
   let m = -Infinity; for (const v of logits) if (v > m) m = v;
-  let s = 0, e = 0;
-  for (let i = 0; i < logits.length; i++) { const p = Math.exp(logits[i] - m); s += p; e += p * i; }
-  return ((e / s) * 4 - 180) * Math.PI / 180;     // 90 bins of 4°, centred on 0
+  let s = 0, e = 0, e2 = 0;
+  for (let i = 0; i < logits.length; i++) { const p = Math.exp(logits[i] - m); s += p; e += p * i; e2 += p * i * i; }
+  const mean = e / s, sd = Math.sqrt(Math.max(0, e2 / s - mean * mean));
+  return [(mean * 4 - 180) * Math.PI / 180, sd * 4 * Math.PI / 180];
 }
 
 async function init() {
@@ -42,7 +44,8 @@ self.onmessage = async e => {
       input[2 * N + i] = (px[j + 2] / 255 - MEAN[2]) / STD[2];
     }
     const out = await session.run({ input: new ort.Tensor("float32", input, [1, 3, SIZE, SIZE]) });
-    self.postMessage({ type: "result", id, ok: true, yaw: decode(out.yaw.data), pitch: decode(out.pitch.data), ms: performance.now() - t0 });
+    const [yaw, sy] = decode(out.yaw.data), [pitch, sp] = decode(out.pitch.data);
+    self.postMessage({ type: "result", id, ok: true, yaw, pitch, sy, sp, ms: performance.now() - t0 });
   } catch (err) {
     self.postMessage({ type: "result", id, ok: false, error: String(err) });
   }

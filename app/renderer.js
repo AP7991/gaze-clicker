@@ -45,7 +45,8 @@ try {
     ai.busy = 0;
     if (!d.ok) return;
     const t = performance.now(), prev = ai.last, k = prev && t - prev.t < 300 ? 0.6 : 1;   // light smoothing
-    ai.last = { yaw: prev ? prev.yaw + (d.yaw - prev.yaw) * k : d.yaw, pitch: prev ? prev.pitch + (d.pitch - prev.pitch) * k : d.pitch, t };
+    ai.last = { yaw: prev ? prev.yaw + (d.yaw - prev.yaw) * k : d.yaw, pitch: prev ? prev.pitch + (d.pitch - prev.pitch) * k : d.pitch,
+                sy: d.sy ?? 0, sp: d.sp ?? 0, t };
     ai.ms = ai.ms ? ai.ms * 0.9 + d.ms * 0.1 : d.ms;
   };
   ai.worker.onerror = () => { ai.ready = false; };
@@ -63,7 +64,7 @@ function feedAI(L, now) {
   createImageBitmap(video, sx, sy, sw, sh, { resizeWidth: 448, resizeHeight: 448, resizeQuality: "medium" })
     .then(bitmap => ai.worker.postMessage({ id, bitmap }, [bitmap])).catch(() => { ai.busy = 0; });
 }
-const aiNow = now => ai.last && now - ai.last.t < 350 ? [ai.last.yaw, ai.last.pitch] : null;
+const aiNow = now => ai.last && now - ai.last.t < 350 ? [ai.last.yaw, ai.last.pitch, ai.last.sy, ai.last.sp] : null;
 
 // ---------- measurements ----------
 function eyeFeat(L, a, b, iris) {
@@ -72,6 +73,24 @@ function eyeFeat(L, a, b, iris) {
   const nx = ux / w, ny = uy / w, mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
   const dx = I.x - mx, dy = I.y - my;
   return [(dx * nx + dy * ny) / w, (-dx * ny + dy * nx) / w];
+}
+// Detailed eye shape: iris centre + 4 iris edge points + 3 upper-lid + 3 lower-lid points per eye,
+// in each eye's own frame (corner to corner = 1). Lets the personal neural network learn subtle cues.
+const EYES = [
+  { a: 33, b: 133, pts: [468, 469, 470, 471, 472, 160, 159, 158, 144, 145, 153] },
+  { a: 362, b: 263, pts: [473, 474, 475, 476, 477, 385, 386, 387, 380, 374, 373] }
+];
+function eyeShape(L) {
+  const out = [];
+  for (const E of EYES) {
+    const A = L[E.a], B = L[E.b], ux = B.x - A.x, uy = B.y - A.y, w = Math.hypot(ux, uy) || 1e-6;
+    const nx = ux / w, ny = uy / w, mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+    for (const i of E.pts) {
+      const dx = L[i].x - mx, dy = L[i].y - my;
+      out.push(+((dx * nx + dy * ny) / w).toFixed(5), +((-dx * ny + dy * nx) / w).toFixed(5));
+    }
+  }
+  return out;
 }
 function measure(res) {
   const L = res.faceLandmarks[0];
@@ -87,6 +106,7 @@ function measure(res) {
     hR: g("eyeLookOutRight") - g("eyeLookInRight"), vR: g("eyeLookUpRight") - g("eyeLookDownRight"),
     blink: Math.min(g("eyeBlinkLeft"), g("eyeBlinkRight")),
     open: 1 - (g("eyeBlinkLeft") + g("eyeBlinkRight")) / 2,
+    lm: eyeShape(L),
     m
   };
 }
@@ -112,11 +132,11 @@ let fitTimer = 0, quickFits = 0;
 function fitSoon(ms = 2500) { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitAsync(++quickFits % 10 === 0), ms); }
 function predict(r) { return predictAny(model, r, epoch) || [gaze.x, gaze.y]; }
 function trimSamples() {
-  const MAX = 6000;
+  const MAX = 24000;
   if (samples.length <= MAX) return;
-  const clicks = samples.filter(s => s.kind === "click"), rest = samples.filter(s => s.kind !== "click");
-  const keepClicks = Math.max(0, MAX - rest.length);
-  samples = [...rest.slice(-MAX), ...clicks.slice(-keepClicks)].slice(-MAX);
+  const extra = s => s.kind === "click" || s.kind === "train";
+  const fixed = samples.filter(s => !extra(s)), more = samples.filter(extra);
+  samples = [...fixed, ...more.slice(-Math.max(0, MAX - fixed.length))];
 }
 
 // ---------- One Euro smoothing (steady on fixations, fast on jumps) ----------
@@ -220,7 +240,7 @@ async function openZoom(p) {
   clearTimeout(zoomTimer); zoomTimer = setTimeout(closeZoom, 9000);
 }
 async function onDoubleBlink(p) {
-  if (paused) return;
+  if (paused || TR.on) return;
   if (zoom) {
     const z = zoom;
     const inside = p.x >= z.px - 30 && p.x <= z.px + z.pw + 30 && p.y >= z.py - 30 && p.y <= z.py + z.ph + 30;
@@ -495,6 +515,120 @@ function watchMovement(r, now) {
   }
 }
 
+// ---------- endless click-training ----------
+// Targets appear all over the screen. You look at one and click it; the frames from just before the
+// click are labelled with the target's exact position. Each target is scored BEFORE it's learned from,
+// so the accuracy shown is honest. Runs until you press Esc or Stop.
+const TR = { on: false, started: false, n: 0, target: null, shownAt: 0, frames: [], errs: [], spark: [],
+             cells: null, sinceFit: 0, fitBusy: false, firstErr: null, promptTimer: 0 };
+const T_COLS = 8, T_ROWS = 5;
+const POSTURES = ["Sit back a little further from the screen", "Lean in a little closer", "Sit normally again",
+                  "Move your head a little to the left", "Move your head a little to the right", "Sit normally again",
+                  "Tilt your head slightly while you keep going", "Sit normally again"];
+function trainCells() {
+  if (!TR.cells) TR.cells = Array.from({ length: T_COLS * T_ROWS }, () => ({ n: 0, err: 120 }));
+  return TR.cells;
+}
+function pickTarget() {
+  const cells = trainCells();
+  let best = 0, bs = -1;
+  cells.forEach((c, i) => { const sc = (1 + c.err / 80) / (1 + c.n / 4) + Math.random() * 0.35; if (sc > bs) { bs = sc; best = i; } });
+  const cx = best % T_COLS, cy = Math.floor(best / T_COLS);
+  const W = innerWidth, H = innerHeight, mx = 0.02 * W, my = 0.03 * H;
+  const cw = (W - 2 * mx) / T_COLS, ch = (H - 2 * my) / T_ROWS;
+  let x = mx + (cx + Math.random()) * cw, y = my + (cy + Math.random()) * ch;
+  // keep clear of the stats bar
+  if (y < 70 && Math.abs(x - W / 2) < 330) y = 70 + Math.random() * 40;
+  return { x, y, cell: best };
+}
+function showTarget() {
+  TR.target = pickTarget();
+  const t = $("tTarget");
+  t.style.left = TR.target.x + "px"; t.style.top = TR.target.y + "px";
+  t.classList.remove("pop", "miss"); void t.offsetWidth; t.classList.add("pop");
+  TR.shownAt = performance.now();
+}
+function trainPrompt(text, ms = 4500) {
+  const p = $("tPrompt"); p.textContent = text; p.style.display = "block";
+  clearTimeout(TR.promptTimer); TR.promptTimer = setTimeout(() => p.style.display = "none", ms);
+}
+function trainStats() {
+  const last = TR.errs.slice(-30), cur = last.length ? Math.round(median(last)) : null;
+  const pct = v => Math.round(100 * v / Math.hypot(innerWidth, innerHeight) * 10) / 10;
+  $("tStats").innerHTML = "";
+  const parts = [`${TR.n} targets`, cur === null ? "accuracy: measuring…" : `accuracy now ${cur}px (${pct(cur)}% of screen)`];
+  if (TR.firstErr !== null && cur !== null) parts.push(`started at ${TR.firstErr}px`);
+  $("tStats").textContent = parts.join(" · ");
+  // sparkline of accuracy (lower is better)
+  const c = $("tSpark"), g = c.getContext("2d"); g.clearRect(0, 0, c.width, c.height);
+  const s = TR.spark; if (s.length < 2) return;
+  const hi = Math.max(...s) * 1.1, lo = Math.min(...s) * 0.9;
+  g.strokeStyle = "#e5192b"; g.lineWidth = 3; g.beginPath();
+  s.forEach((v, i) => { const x = 4 + i * (c.width - 8) / (s.length - 1), y = 6 + (c.height - 12) * (v - lo) / ((hi - lo) || 1); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
+}
+async function trainRefit(select) {
+  if (TR.fitBusy) return;
+  TR.fitBusy = true;
+  try { trimSamples(); await fitAsync(select); } finally { TR.fitBusy = false; }
+}
+function startTraining() {
+  if (TR.on) return;
+  if (calibrating || paused) { toast(paused ? "Resume first (Ctrl+Alt+P)." : "Finish calibrating first."); return; }
+  if (!model) { toast("Do a Full calibration first, then train."); return; }
+  closeZoom();
+  Object.assign(TR, { on: true, started: false, n: 0, frames: [], errs: [], spark: [], sinceFit: 0, firstErr: null });
+  $("train").style.display = "block"; $("tHelp").style.display = "block"; $("tTarget").style.display = "none";
+  dot.style.display = "none";
+  G.training(true); G.state({ calibrating, paused, ready: !!model, training: true });
+  trainStats();
+}
+async function stopTraining() {
+  if (!TR.on) return;
+  TR.on = false;
+  $("train").style.display = "none"; $("tPrompt").style.display = "none";
+  G.training(false);
+  G.state({ calibrating, paused, ready: !!model, training: false });
+  setStatus(`Training stopped after ${TR.n} targets — updating the model…`);
+  trimSamples(); await fitAsync(true); saveCal();
+  revealDot();
+  const last = TR.errs.slice(-30);
+  const sc = model?.scores ? ` [test errors: ${Object.entries(model.scores).map(([k, v]) => `${k} ${v}px`).join(", ")}]` : "";
+  setStatus(`Training saved: ${TR.n} targets` + (last.length ? ` · accuracy ${TR.firstErr}px → ${Math.round(median(last))}px` : "") + ` · using ${model?.kind}${sc}`);
+}
+$("tStop").addEventListener("mousedown", e => { e.stopPropagation(); stopTraining(); });
+$("train").addEventListener("mousedown", e => {
+  if (!TR.on || e.button !== 0) return;
+  if (!TR.started) { TR.started = true; $("tHelp").style.display = "none"; $("tTarget").style.display = "block"; showTarget(); return; }
+  const now = performance.now(), tg = TR.target;
+  if (Math.hypot(e.clientX - tg.x, e.clientY - tg.y) > 34) { $("tTarget").classList.add("miss"); return; }
+  // frames where your eyes were on the target: after it appeared (+300ms for the eyes to arrive), up to the click
+  const from = Math.max(TR.shownAt + 250, now - 900);
+  const got = TR.frames.filter(f => f.t >= from && f.t <= now - 30 && !f.fz).map(f => f.r);
+  if (got.length < 2) {
+    TR.fast = (TR.fast || 0) + 1;
+    if (TR.fast >= 3) { trainPrompt("Slow down a little — look at the target for a moment before clicking", 3500); TR.fast = 0; }
+  } else {
+    TR.fast = 0;
+    // honest score first (model hasn't learned this target yet)
+    const P = got.map(predict);
+    const err = Math.hypot(median(P.map(p => p[0])) - tg.x, median(P.map(p => p[1])) - tg.y);
+    TR.errs.push(err);
+    const cell = trainCells()[tg.cell]; cell.n++; cell.err = cell.err * 0.6 + err * 0.4;
+    if (TR.errs.length === 15 || TR.firstErr === null) TR.firstErr = Math.round(median(TR.errs));
+    if (TR.errs.length % 10 === 0) { TR.spark.push(median(TR.errs.slice(-30))); if (TR.spark.length > 60) TR.spark.shift(); }
+    // then learn from it (up to 12 frames, evenly spread)
+    const step = Math.max(1, got.length / 12);
+    for (let i = 0; i < got.length && i / step < 12; i += step) samples.push({ r: got[Math.floor(i)], x: tg.x, y: tg.y, w: 1, ep: epoch, kind: "train" });
+    TR.n++; TR.sinceFit++;
+    if (TR.sinceFit >= 15) { TR.sinceFit = 0; trainRefit(TR.n % 90 < 15); }
+    if (TR.n % 60 === 0) saveCalSoon(500);
+    if (TR.n % 45 === 0) trainPrompt(POSTURES[(TR.n / 45 - 1) % POSTURES.length]);
+  }
+  trainStats();
+  showTarget();
+});
+
 // ---------- save / load calibration ----------
 let saveTimer = 0;
 setInterval(() => { if (model && !calibrating) saveCal(); }, 120000);
@@ -507,7 +641,7 @@ function saveCal() {
     samples: samples.map(s => ({ r: s.r, x: s.x / W, y: s.y / H, w: s.w, ep: s.ep, kind: s.kind })),
     corrections: corrections.map(c => ({ x: c.x / W, y: c.y / H, dx: c.dx / W, dy: c.dy / H }))
   };
-  G.saveCal(JSON.stringify(data));
+  G.saveCal(JSON.stringify(data, (k, v) => typeof v === "number" && !Number.isInteger(v) ? +v.toPrecision(6) : v));
 }
 async function loadCal() {
   return (await loadCalFrom(G.loadCal)) || (await loadCalFrom(G.loadCalBackup));
@@ -531,7 +665,7 @@ async function loadCalFrom(getter) {
 let realMoveAt = 0;
 G.on("real-move", () => { realMoveAt = performance.now(); });
 G.on("real-click", p => {
-  if (!settings.learn || calibrating || paused || zoom || !latest || !model || frozen(performance.now())) return;
+  if (!settings.learn || calibrating || paused || TR.on || zoom || !latest || !model || frozen(performance.now())) return;
   const [px, py] = predict(latest);
   if (Math.hypot(px - p.x, py - p.y) > 0.25 * Math.hypot(innerWidth, innerHeight)) return; // you weren't looking there
   for (let i = 0; i < 3; i++) samples.push({ r: latest, x: p.x, y: p.y, w: 1, ep: epoch, kind: "click" });
@@ -557,7 +691,8 @@ function loop() {
       if (blinkRec) blinkRec.push([now, r.blink]);
       const fz = frozen(now);
       if (collecting && !fz) collecting.push(r);
-      if (model && !calibrating) {
+      if (TR.on) { TR.frames.push({ r, t: now, fz }); while (TR.frames.length && now - TR.frames[0].t > 2500) TR.frames.shift(); }
+      if (model && !calibrating && !TR.on) {
         if (!fz) {
           const [px, py] = predict(r);
           if (!isFinite(px) || !isFinite(py)) { requestAnimationFrame(loop); return; }
@@ -624,9 +759,12 @@ G.on("hotkey", async k => {
   const CAL = { recalibrate: "full", "cal-full": "full", "cal-eyes": "eyes", "cal-head": "head", "cal-blink": "blink", "cal-check": "check", recentre: "recentre" };
   if (CAL[k]) {
     if (calibrating) return;
+    if (TR.on) await stopTraining();
     if (paused) { toast("Resume first (Ctrl+Alt+P)."); return; }
     await calibrate(CAL[k]); showCam(); return;
   }
+  if (k === "train") { TR.on ? stopTraining() : startTraining(); return; }
+  if (k === "stop-training") { stopTraining(); return; }
   if (k === "clear-nudges") { corrections = []; saveCal(); toast("Fine‑tune nudges cleared."); return; }
 });
 G.on("settings", s => { settings = s; showCam(); if (!settings.zoom) closeZoom(); });

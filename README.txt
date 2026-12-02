@@ -35,6 +35,7 @@ USING IT
 
 HOTKEYS (work in any app)
   Ctrl+Alt+P             Pause / resume (pausing turns the camera off)
+  Ctrl+Alt+T             Train (click targets, endless) / stop training
   Ctrl+Alt+R             Quick re-centre (5 seconds) - after moving the camera or your seat
   Ctrl+Alt+C             Full calibration
   Ctrl+Alt+G             Open the control panel
@@ -64,6 +65,16 @@ UPDATES (automatic)
 SAVING
   Calibration saves automatically: after calibrating, after every nudge, while it learns
   from your clicks, every 2 minutes, and when you quit. The previous copy is kept as a backup.
+
+TRAINING (makes it more accurate the more you do)
+  Control panel > "Train it" or Ctrl+Alt+T. Targets appear all over the screen: look at the centre
+  of each one, then click it with the mouse. Every click is a perfectly labelled example.
+  - It scores each target BEFORE learning from it, so the accuracy shown is honest.
+  - It retrains in the background every 15 targets and puts more targets where you're least accurate.
+  - Every 45 targets it asks you to sit back, lean in or move a little, so it learns to cope with that.
+  - After about 100 targets a personal neural network joins in and keeps improving with more data.
+  - It never stops by itself: press Esc or "Stop training" when you want. Everything is saved
+    straight into Gaze Clicker. Come back and train more any time; it builds on what's there.
 
 GAZE AI
   Gaze Clicker also runs a pre-trained gaze AI (MobileOne-S0 trained on the Gaze360 dataset,
