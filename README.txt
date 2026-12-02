@@ -13,8 +13,7 @@ FIRST RUN: CALIBRATION (about 1.5 minutes)
   The screen turns white. Don't touch the mouse until it's finished.
   Step 1  Head still, follow the red dot with your eyes into every corner.
   Step 2  Eyes locked on the pulsing dot while you slowly move your head.
-  Step 3  Raise one finger where the camera can see it (checks finger clicking works).
-  Step 4  Look at five dots to measure accuracy.
+  Step 3  Look at five dots to measure accuracy.
   Your calibration is saved, so next time it starts tracking straight away.
 
 HEAD POINTER (the default pointer)
@@ -36,11 +35,11 @@ CONTROL PANEL
   double-click the desktop shortcut again, or press Ctrl+Alt+G. Closing it keeps the app running.
   Recalibrate just the part you need:
     Quick re-centre (5 s)   after moving the camera, the laptop screen or your seat
-    Eyes / Head movement / Finger click test / Accuracy check / Full calibration
+    Eyes / Head movement / Accuracy check / Full calibration (eye tracking)
 
 USING IT
-  Raise one finger   Zoom-to-click: a magnified view of where you're looking opens.
-                     Look at the exact spot and raise one finger again to click it.
+  Hold still         Opens the 9-square picture of that area, then the magnified square - hold
+                     still on the exact spot to click it (see CLICKING above).
                      Look away or press Esc to cancel.
                      (Turn zoom off with Ctrl+Alt+Z to click straight away.)
   Snap to buttons    If a click lands just beside a button or link, it clicks the button.
