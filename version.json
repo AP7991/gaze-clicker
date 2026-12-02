@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "files": [
     "package.json",
     "package-lock.json",
@@ -22,7 +22,6 @@
     "app/ai/LICENSE-gaze-estimation",
     "app/vendor/ort/ort.webgpu.min.mjs",
     "app/vendor/ort/ort-wasm-simd-threaded.asyncify.mjs",
-    "app/vendor/ort/ort-wasm-simd-threaded.asyncify.wasm",
-    "app/airmouse.js"
+    "app/vendor/ort/ort-wasm-simd-threaded.asyncify.wasm"
   ]
 }

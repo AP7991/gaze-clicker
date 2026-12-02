@@ -1,8 +1,7 @@
 // Gaze Clicker overlay — camera, eye tracking, calibration, blink detection, zoom-to-click.
 // Tracking, calibration and double-blink code is the same as the browser version you tuned.
-import { FaceLandmarker, HandLandmarker, FilesetResolver } from "/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
+import { FaceLandmarker, FilesetResolver } from "/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
 import { predictAny, poseOf } from "./gazemodel.js";
-import { AirMouse } from "./airmouse.js";
 
 const G = window.gaze;
 const $ = id => document.getElementById(id);
@@ -34,93 +33,6 @@ async function initModel() {
   const path = (await fetch(local).then(r => r.ok).catch(() => false)) ? local : remote;
   try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("GPU", path)); }
   catch { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("CPU", path)); }
-}
-
-// ---------- clicking with a raised finger ----------
-// MediaPipe hand tracking on the same camera. ONE finger up (index, like pointing up) = click where you're
-// looking. Fist, open hand or no hand = nothing. Lower your finger to click again.
-const hand = { lm: null, ready: false, raisedSince: 0, armed: true, downSince: 0, lastRun: 0, seen: 0, testHit: 0, gazeAt: null };
-async function initHands() {
-  try {
-    const local = await G.handModel();                          // downloaded once into the app folder
-    const fileset = await FilesetResolver.forVisionTasks("/node_modules/@mediapipe/tasks-vision/wasm");
-    const path = local ? "/models/hand_landmarker.task" : "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-    const opts = d => ({ baseOptions: { modelAssetPath: path, delegate: d }, runningMode: "VIDEO", numHands: 2,
-                         minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
-    try { hand.lm = await HandLandmarker.createFromOptions(fileset, opts("GPU")); }
-    catch { hand.lm = await HandLandmarker.createFromOptions(fileset, opts("CPU")); }
-    hand.ready = true; console.log("finger clicking ready");
-  } catch (e) { console.log("finger clicking unavailable:", e?.message || e); }
-}
-// a finger counts as up when its tip is clearly further from the wrist than its middle joint
-function fingersUp(P) {
-  const d = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y);
-  const up = [[8, 6], [12, 10], [16, 14], [20, 18]].map(([tip, pip]) => d(tip, 0) > d(pip, 0) * 1.12 && d(tip, 0) > d(tip - 3, 0) * 1.25);
-  return up;
-}
-function oneFinger(P) { const u = fingersUp(P); return u.filter(Boolean).length === 1; }
-function handFrame(now) {
-  if (!hand.ready || now - hand.lastRun < 50) return;           // ~20 checks a second is plenty
-  hand.lastRun = now;
-  let res; try { res = hand.lm.detectForVideo(video, now); } catch { return; }
-  const raised = (res.landmarks || []).some(oneFinger);
-  if (res.landmarks?.length) hand.seen = now;
-  if (raised) {
-    if (!hand.raisedSince) { hand.raisedSince = now; hand.gazeAt = holdPoint(now - 60); }
-    if (hand.armed && now - hand.raisedSince > 120) {             // held briefly = deliberate
-      hand.armed = false; hand.testHit = now;
-      fingerClick(hand.gazeAt || { ...gaze });
-    }
-    hand.downSince = 0;
-  } else {
-    hand.raisedSince = 0;
-    if (!hand.downSince) hand.downSince = now;
-    if (now - hand.downSince > 250) hand.armed = true;            // finger down again → ready for the next click
-  }
-}
-function fingerClick(p) {
-  if (!settings.fingerClick || paused || calibrating || TR.on || !model) return;
-  onGestureClick({ ...p });
-}
-// ---------- air mouse (default pointer) ----------
-const air = new AirMouse();
-let airLast = 0, airState = "";
-const airMode = () => settings.input !== "gaze";
-function airFrame(now) {
-  if (!hand.ready) {
-    dot.style.opacity = "0.35"; airStatus(hand.lm === null ? "Air mouse: getting hand tracking ready…" : ""); return; }
-  let res; try { res = hand.lm.detectForVideo(video, now); } catch { return; }
-  const acts = air.step(res.landmarks || [], now, {
-    speed: settings.airSpeed || 1, steady: settings.airSteady || 3, screenW: innerWidth,
-    aspect: (video.videoHeight || 720) / (video.videoWidth || 1280), clicks: settings.fingerClick !== false
-  });
-  let mx = 0, my = 0;
-  for (const a of acts) {
-    if (a.type === "move") { mx += a.dx; my += a.dy; }
-    else if (a.type === "down" || a.type === "up") G.mouseBtn(a.type);
-    else if (a.type === "clicked") ripple(cursorPos.x, cursorPos.y);
-  }
-  if (mx || my) G.moveRel(mx, my);
-  // red dot on the cursor; faded when your hand isn't in view
-  dot.style.display = "block";
-  dot.style.opacity = air.state === "no hand" ? "0.35" : "1";
-  airStatus(settings.fingerClick === false ? "Clicking paused (Ctrl+Alt+K)" : "");
-}
-let cursorPos = { x: innerWidth / 2, y: innerHeight / 2 };
-G.on("cursor", p => {
-  cursorPos = p;
-  if (airMode() && !calibrating && !TR.on) { dot.style.left = p.x + "px"; dot.style.top = p.y + "px"; }
-});
-function airStatus(text) {
-  if (text === airState) return;
-  airState = text; const p = $("airPill"); p.textContent = text; p.style.display = text ? "block" : "none";
-  p.className = /no hand|paused/.test(text) ? "dim" : "";
-}
-
-setInterval(() => clickingIndicator(), 1000);
-function clickingIndicator() {
-  const off = !settings.fingerClick && model && !calibrating && !TR.on && !paused && !airMode();
-  $("clickOff").style.display = off ? "block" : "none";
 }
 
 // ---------- pre-trained gaze AI (runs in a background worker on a crop of your face) ----------
@@ -257,6 +169,102 @@ class OneEuro {
 const fx = new OneEuro(), fy = new OneEuro();
 
 
+// ---------- head pointer ----------
+// The red dot follows where your nose points (head turn left/right = x, up/down = y), like a laser pointer.
+// Setup records your straight-ahead pose and how far you turn to reach the right and bottom edges.
+const headMode = () => settings.input !== "gaze";
+const hx = new OneEuro(0.8, 6), hy = new OneEuro(0.8, 6);
+let headPt = null, headLostAt = 0;
+function headAngles(r) { const m = r.m; return { yaw: Math.atan2(m[8], m[10]), pitch: Math.atan2(m[9], m[10]) }; }
+function headFrame(r, now) {
+  const H = settings.head; if (!H) return null;
+  const a = headAngles(r), steady = clamp(settings.headSteady || 3, 1, 5), k = settings.headRange || 1;
+  hx.minCut = hy.minCut = 2.0 / steady;
+  const ya = hx.f(a.yaw, now), pa = hy.f(a.pitch, now);
+  const x = innerWidth / 2 + (ya - H.yaw0) * H.gx * k, y = innerHeight / 2 + (pa - H.pitch0) * H.gy * k;
+  headPt = { x: clamp(x, 2, innerWidth - 2), y: clamp(y, 2, innerHeight - 2) };
+  return headPt;
+}
+// capture a steady head pose (median of ~0.6 s once it stops moving)
+async function steadyPose(minMove = 0, ref = null, timeout = 15000) {
+  // steady = head angle stayed within ~1° for about half a second (time-based, so slow cameras work too)
+  const t0 = performance.now(); let buf = [], lastT = 0;
+  while (performance.now() - t0 < timeout) {
+    await wait(40);
+    if (!latest || lastFaceAt === lastT) continue;
+    lastT = lastFaceAt;
+    const a = headAngles(latest), t = lastFaceAt;
+    if (ref && Math.hypot(a.yaw - ref.yaw, a.pitch - ref.pitch) < minMove) { buf = []; continue; }
+    buf.push({ ...a, t }); buf = buf.filter(b => t - b.t <= 800);
+    if (buf.length >= 3 && t - buf[0].t >= 450) {
+      const sy = Math.max(...buf.map(b => b.yaw)) - Math.min(...buf.map(b => b.yaw));
+      const sp = Math.max(...buf.map(b => b.pitch)) - Math.min(...buf.map(b => b.pitch));
+      if (sy < 0.02 && sp < 0.02) return { yaw: median(buf.map(b => b.yaw)), pitch: median(buf.map(b => b.pitch)) };
+    }
+  }
+  return null;
+}
+// full = centre + right edge + bottom edge; otherwise just re-centre
+async function headSetup(full) {
+  if (calibrating) return;
+  calibrating = true; G.state({ calibrating: true, paused, ready: !!settings.head });
+  closeZoom(); dot.style.display = "none";
+  cal.style.display = "block"; hint.textContent = ""; cDot.className = "c"; cDot.style.display = "";
+  try {
+    if (!(await ensureFace())) { setStatus("Couldn’t see your face through the camera. Check the camera, then try again."); return; }
+    place(.5, .5);
+    msg.textContent = "Point your nose at the red dot (turn your head, not just your eyes) and hold still.";
+    msg.classList.add("top"); msg.style.display = "block";
+    const c = await steadyPose(); if (!c) { setStatus("Couldn’t get a steady view of your head — sit in good light facing the camera, then press Set up again."); return; }
+    const H = { ...(settings.head || { gx: 0, gy: 0 }), yaw0: c.yaw, pitch0: c.pitch };
+    if (full || !H.gx) {
+      place(.95, .5);
+      msg.textContent = "Now turn your head to point your nose at this dot on the right edge, and hold still.";
+      const r = await steadyPose(0.05, c);
+      place(.5, .95);
+      msg.textContent = "Now point your nose at this dot on the bottom edge, and hold still.";
+      const b = await steadyPose(0.04, c);
+      // a comfortable turn reaches 90% of the way to each edge; sign comes from the direction you moved
+      H.gx = r ? (0.45 * innerWidth) / (r.yaw - c.yaw) : -(0.45 * innerWidth) / 0.2;
+      H.gy = b ? (0.45 * innerHeight) / (b.pitch - c.pitch) : (0.45 * innerHeight) / 0.15;
+    }
+    settings = await G.setSettings({ head: H });
+    hx.reset?.(); hx.x = null; hy.x = null;
+    setStatus("Head pointer ready: turn your head to move the dot; hold still on something to click it.");
+  } finally {
+    msg.style.display = "none"; msg.classList.remove("top");
+    cal.style.display = "none"; calibrating = false;
+    G.state({ calibrating: false, paused, ready: !!settings.head || !!model });
+    showCam(); dot.style.display = "block";
+  }
+}
+
+// ---------- hold-still clicking ----------
+// Hold the dot still for a moment → a 3×3 grid of big squares appears over that area → hold on a square →
+// it's magnified → hold on the exact spot → click. Moving away from the picture cancels.
+let dwell = { t0: 0, x: 0, y: 0, armed: true, armAt: null };
+function dwellRing(p, frac) {
+  const r = $("dwellRing");
+  if (frac <= 0) { r.style.display = "none"; return; }
+  r.style.display = "block"; r.style.left = p.x + "px"; r.style.top = p.y + "px";
+  r.style.setProperty("--p", Math.round(frac * 100));
+}
+function dwellFrame(p, now) {
+  const clicking = settings.fingerClick !== false;
+  if (!clicking || paused || calibrating || TR.on) { dwellRing(p, 0); dwell.t0 = 0; return; }
+  const R = zoom ? 28 : 34, need = settings.dwellMs || 900;
+  // after a click/cancel, wait until the dot has moved away before the next hold can start
+  if (!dwell.armed) {
+    if (!dwell.armAt || Math.hypot(p.x - dwell.armAt.x, p.y - dwell.armAt.y) > 60) dwell.armed = true;
+    else { dwellRing(p, 0); return; }
+  }
+  if (!dwell.t0 || Math.hypot(p.x - dwell.x, p.y - dwell.y) > R) { dwell = { ...dwell, t0: now, x: p.x, y: p.y }; dwellRing(p, 0); return; }
+  const f = (now - dwell.t0) / need;
+  dwellRing({ x: dwell.x, y: dwell.y }, Math.min(1, f));
+  if (f >= 1) { const at = { x: dwell.x, y: dwell.y }; dwell.t0 = 0; dwellRing(p, 0); onHold(at); }
+}
+function disarm(at) { dwell.armed = false; dwell.armAt = at; dwell.t0 = 0; }
+
 // ---------- state ----------
 let latest = null;
 let gaze = { x: innerWidth / 2, y: innerHeight / 2 };
@@ -306,7 +314,7 @@ function onBlinkFrame(b, t) {
 }
 
 
-// ---------- clicking (real Windows clicks) + zoom-to-click ----------
+// ---------- clicking (real Windows clicks) + zoom-grid picking ----------
 function ripple(x, y) {
   const r = document.createElement("div"); r.className = "ripple";
   r.style.left = x + "px"; r.style.top = y + "px"; document.body.appendChild(r);
@@ -316,44 +324,91 @@ async function realClick(x, y, snap) {
   ripple(x, y);
   await G.click(x, y, snap);
 }
-let zoom = null, zoomTimer = 0;
+let zoom = null, zoomTimer = 0, zoomImg = null;
+const zc = $("zoomCanvas");
 function closeZoom() {
   zoom = null; clearTimeout(zoomTimer);
   $("zoom").style.display = "none"; $("zoomCap").style.display = "none";
   G.zoomOpen(false);
 }
+function panelRect() {
+  const pw = Math.round(Math.min(innerWidth * 0.7, 1150)), ph = Math.round(pw * 0.625);
+  return { px: Math.round((innerWidth - pw) / 2), py: Math.round((innerHeight - ph) / 2), pw, ph };
+}
+function drawZoom() {
+  const z = zoom; if (!z || !zoomImg) return;
+  const g = zc.getContext("2d");
+  zc.width = z.pw; zc.height = z.ph;
+  // source rectangle in the captured image (captured image covers z.src at k image-px per screen-px)
+  const k = zoomImg.width / z.src.w, s = z.level === 1 ? z.src : z.sub;
+  g.imageSmoothingEnabled = z.level === 1;
+  g.drawImage(zoomImg, (s.x - z.src.x) * k, (s.y - z.src.y) * k, s.w * k, s.h * k, 0, 0, z.pw, z.ph);
+  if (z.level === 1) {                                   // 3×3 big squares
+    g.strokeStyle = "#ffffffd9"; g.lineWidth = 4;
+    for (let i = 1; i < 3; i++) {
+      g.beginPath(); g.moveTo(z.pw * i / 3, 0); g.lineTo(z.pw * i / 3, z.ph); g.stroke();
+      g.beginPath(); g.moveTo(0, z.ph * i / 3); g.lineTo(z.pw, z.ph * i / 3); g.stroke();
+    }
+    g.strokeStyle = "#e5192b"; g.lineWidth = 2;
+    for (let i = 1; i < 3; i++) {
+      g.beginPath(); g.moveTo(z.pw * i / 3, 0); g.lineTo(z.pw * i / 3, z.ph); g.stroke();
+      g.beginPath(); g.moveTo(0, z.ph * i / 3); g.lineTo(z.pw, z.ph * i / 3); g.stroke();
+    }
+  }
+}
 async function openZoom(p) {
-  const mag = 3;
-  const pw = Math.round(Math.min(innerWidth * 0.62, 1150)), ph = Math.round(pw * 0.6);
-  const rw = pw / mag, rh = ph / mag;
-  const rx = clamp(p.x - rw / 2, 0, innerWidth - rw), ry = clamp(p.y - rh / 2, 0, innerHeight - rh);
+  // area around the dot (kept on screen), captured once at full resolution
+  const sw = Math.round(Math.min(innerWidth * 0.42, 720)), sh = Math.round(sw * 0.625);
+  const src = { x: clamp(p.x - sw / 2, 0, innerWidth - sw), y: clamp(p.y - sh / 2, 0, innerHeight - sh), w: sw, h: sh };
   document.body.classList.add("capturing");
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const url = await G.capture({ x: rx, y: ry, width: rw, height: rh });
+  const url = await G.capture({ x: src.x, y: src.y, width: src.w, height: src.h });
   document.body.classList.remove("capturing");
-  if (!url) { await realClick(p.x, p.y, 48); return; }
-  // put the magnified view centred where you were looking (kept on screen)
-  const px = clamp(p.x - pw / 2, 10, innerWidth - pw - 10), py = clamp(p.y - ph / 2, 40, innerHeight - ph - 10);
-  const z = $("zoom"); z.style.left = px + "px"; z.style.top = py + "px"; z.style.width = pw + "px"; z.style.height = ph + "px";
-  $("zoomImg").src = url; z.style.display = "block";
-  const cap = $("zoomCap"); cap.style.left = px + pw / 2 + "px"; cap.style.top = py + ph + 8 + "px"; cap.style.display = "block";
-  zoom = { rx, ry, px, py, pw, ph, mag };
+  if (!url) { toast("Couldn’t capture the screen"); return; }
+  zoomImg = await new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = url; });
+  if (!zoomImg) return;
+  zoom = { level: 1, src, sub: null, ...panelRect() };
+  const el = $("zoom"); el.style.left = zoom.px + "px"; el.style.top = zoom.py + "px"; el.style.width = zoom.pw + "px"; el.style.height = zoom.ph + "px";
+  el.style.display = "block"; drawZoom();
+  const cap = $("zoomCap"); cap.textContent = "Hold still on the square with what you want · move off the picture to cancel";
+  cap.style.left = zoom.px + zoom.pw / 2 + "px"; cap.style.top = zoom.py + zoom.ph + 10 + "px"; cap.style.display = "block";
   G.zoomOpen(true);
-  clearTimeout(zoomTimer); zoomTimer = setTimeout(closeZoom, 9000);
+  clearTimeout(zoomTimer); zoomTimer = setTimeout(() => { if (zoom) { closeZoom(); toast("Cancelled"); } }, 15000);
 }
-async function onGestureClick(p) {
-  if (paused || TR.on) return;
-  if (zoom) {
-    const z = zoom;
-    const inside = p.x >= z.px - 30 && p.x <= z.px + z.pw + 30 && p.y >= z.py - 30 && p.y <= z.py + z.ph + 30;
-    closeZoom();
-    if (!inside) { toast("Zoom cancelled"); return; }
-    const ox = z.rx + clamp(p.x - z.px, 0, z.pw) / z.mag, oy = z.ry + clamp(p.y - z.py, 0, z.ph) / z.mag;
-    await realClick(ox, oy, 14);
+const inPanel = (p, z, m = 0) => p.x >= z.px - m && p.x <= z.px + z.pw + m && p.y >= z.py - m && p.y <= z.py + z.ph + m;
+// a hold happened at p
+async function onHold(p) {
+  if (paused) return;
+  if (!zoom) { disarm(p); await openZoom(p); return; }
+  const z = zoom;
+  if (!inPanel(p, z)) { closeZoom(); disarm(p); toast("Cancelled"); return; }
+  if (z.level === 1) {
+    const col = clamp(Math.floor((p.x - z.px) / z.pw * 3), 0, 2), row = clamp(Math.floor((p.y - z.py) / z.ph * 3), 0, 2);
+    z.sub = { x: z.src.x + col * z.src.w / 3, y: z.src.y + row * z.src.h / 3, w: z.src.w / 3, h: z.src.h / 3 };
+    z.level = 2; drawZoom();
+    $("zoomCap").textContent = "Now hold still exactly on what you want to click";
+    clearTimeout(zoomTimer); zoomTimer = setTimeout(() => { if (zoom) { closeZoom(); toast("Cancelled"); } }, 15000);
     return;
   }
-  if (settings.zoom) await openZoom(p);
-  else await realClick(p.x, p.y, 48);
+  // level 2: exact spot
+  const ox = z.sub.x + (p.x - z.px) / z.pw * z.sub.w, oy = z.sub.y + (p.y - z.py) / z.ph * z.sub.h;
+  closeZoom(); disarm(p);
+  await realClick(ox, oy, 6);
+}
+if (location.hash === "#selftest") window.__gz = { onHold, zoomLevel: () => zoom && zoom.level, panel: () => zoom && { px: zoom.px, py: zoom.py, pw: zoom.pw, ph: zoom.ph, sub: zoom.sub, src: zoom.src } };
+// leaving the picture for a moment cancels
+let offPanelSince = 0;
+function zoomWatch(p, now) {
+  if (!zoom) { offPanelSince = 0; return; }
+  if (inPanel(p, zoom, 40)) { offPanelSince = 0; return; }
+  if (!offPanelSince) offPanelSince = now;
+  if (now - offPanelSince > 1200) { closeZoom(); disarm(p); toast("Cancelled"); offPanelSince = 0; }
+}
+
+setInterval(() => clickingIndicator(), 1000);
+function clickingIndicator() {
+  const off = settings.fingerClick === false && !calibrating && !TR.on && !paused;
+  $("clickOff").style.display = off ? "block" : "none";
 }
 
 // ---------- fine-tune nudges (Ctrl+Alt+arrows) ----------
@@ -489,31 +544,17 @@ async function stepRecentre() {
   }
 }
 
-// Finger: make sure the camera can see a raised finger (this is how you click now)
-async function stepFinger(label) {
-  cDot.className = "c"; place(.5, .5);
-  if (!hand.ready) { await say(`${label} — getting finger detection ready…`, 1500); if (!hand.ready) return false; }
-  msg.textContent = `${label} — raise ONE finger (like pointing up) beside your face, where the camera can see it. Then put it down again.`;
-  msg.style.display = "block";
-  const t0 = performance.now(); let seen = false;
-  hand.testHit = 0;
-  while (performance.now() - t0 < 15000) { await wait(100); if (hand.testHit) { seen = true; break; } }
-  msg.textContent = seen ? "Got it — that’s how you click: look at something, raise one finger." : "Couldn’t see a raised finger — you can try again later with Finger click.";
-  await wait(2200); msg.style.display = "none";
-  return seen;
-}
-
 // What each recalibration option runs
 const CAL_KINDS = {
-  full: "Full calibration", eyes: "Eyes", head: "Head movement", finger: "Finger click", check: "Accuracy check", recentre: "Quick re‑centre"
+  full: "Full calibration", eyes: "Eyes", head: "Head movement", check: "Accuracy check", recentre: "Quick re‑centre"
 };
 async function calibrate(kind = "full") {
   if (calibrating) return;
-  if (kind !== "full" && kind !== "finger" && !model) kind = "full";
+  if (kind !== "full" && kind !== "blink" && !model) kind = "full";
   calibrating = true; G.state({ calibrating: true, paused, ready: !!model });
   closeZoom(); dot.style.display = "none";
   cal.style.display = "block"; hint.textContent = ""; cDot.className = "c"; place(.5, .5);
-  let err = null, nBlinks = null, ok = true, fingerOk = null;
+  let err = null, nBlinks = null, ok = true;
   faceInd.style.display = "block";
   try {
     cDot.style.display = "none";
@@ -529,23 +570,22 @@ async function calibrate(kind = "full") {
       samples = samples.filter(s => s.kind === "train" || s.kind === "click");
       epoch = samples.length ? Math.max(...samples.map(s => s.ep || 0)) + 1 : 0;
       corrections = []; model = null;
-      await stepEyes("Step 1 of 4");
-      await stepHead("Step 2 of 4");
+      await stepEyes("Step 1 of 3");
+      await stepHead("Step 2 of 3");
       msg.textContent = "Training on your eyes…"; msg.style.display = "block";
       ok = !!(await fitAsync());
       msg.style.display = "none";
-      if (ok) { fingerOk = await stepFinger("Step 3 of 4"); err = await stepCheck("Step 4 of 4"); }
+      if (ok) err = await stepCheck("Step 3 of 3");
     } else if (kind === "eyes") { await stepEyes("Eyes"); ok = !!(await fitAsync()); if (ok) err = await stepCheck("Then"); }
     else if (kind === "head") { await stepHead("Head movement"); ok = !!(await fitAsync()); if (ok) err = await stepCheck("Then"); }
     else if (kind === "recentre") { await stepRecentre(); ok = !!(await fitAsync()); }
-    else if (kind === "finger") { fingerOk = await stepFinger("Finger click"); }
     else if (kind === "check") { err = await stepCheck("Accuracy check"); }
     if (ok && kind !== "blink") await fitAsync();
   } finally {
     cal.style.display = "none"; hint.textContent = ""; calibrating = false; faceInd.style.display = "none";
     calPose = null;
   }
-  if (!ok || (!model && kind !== "finger")) {
+  if (!ok || (!model && kind !== "blink")) {
     setStatus("Couldn’t see your eyes clearly. Improve the lighting and try Full calibration again.");
   } else {
     if (model) revealDot();
@@ -553,7 +593,6 @@ async function calibrate(kind = "full") {
     if (err !== null) parts.push(`typical error ${err}px (${Math.round(100 * err / Math.hypot(innerWidth, innerHeight))}% of screen)`);
     if (model?.kind) parts.push(`using ${model.kind}` + (model.scores ? ` [test errors: ${Object.entries(model.scores).map(([k, v]) => `${k} ${v}px`).join(", ")}]` : "") +
       (ai.ready ? ` · gaze AI on ${ai.backend}, ${Math.round(ai.ms)}ms` : " · gaze AI not running"));
-    if (fingerOk !== null) parts.push(fingerOk ? "finger click works" : (hand.ready ? "couldn’t see your raised finger — raise it beside your face where the camera can see it" : "finger detection is still downloading — try Finger click in a minute"));
     setStatus(parts.join(" · ") + ".");
     saveCal();
   }
@@ -562,7 +601,7 @@ async function calibrate(kind = "full") {
 
 // After calibrating: always show the dot (even in cursor mode, briefly) and pulse it so you can find it
 function revealDot() {
-  if (airMode()) return;
+  if (headMode()) { dot.style.display = "block"; return; }
   fx.x = null; fy.x = null;                  // restart smoothing so it jumps straight to where you look
   dot.style.display = "block";
   dot.classList.remove("found"); void dot.offsetWidth; dot.classList.add("found");
@@ -578,7 +617,7 @@ function refPose() {
   return { x: median(P.map(p => p.x)), y: median(P.map(p => p.y)), z: median(P.map(p => p.z)) };
 }
 function watchMovement(r, now) {
-  if (!model || calibrating || paused) return;
+  if (!model || calibrating || paused || headMode()) return;
   calPose = calPose || refPose(); if (!calPose) return;
   const p = poseOf(r);
   pose = pose ? { x: pose.x * 0.95 + p.x * 0.05, y: pose.y * 0.95 + p.y * 0.05, z: pose.z * 0.95 + p.z * 0.05 } : p;
@@ -954,7 +993,7 @@ async function loadCalFrom(getter) {
 let realMoveAt = 0;
 G.on("real-move", () => { realMoveAt = performance.now(); });
 G.on("real-click", p => {
-  if (!settings.learn || calibrating || paused || TR.on || zoom || !latest || !model || frozen(performance.now())) return;
+  if (!settings.learn || headMode() || calibrating || paused || TR.on || zoom || !latest || !model || frozen(performance.now())) return;
   const [px, py] = predict(latest);
   if (Math.hypot(px - p.x, py - p.y) > 0.25 * Math.hypot(innerWidth, innerHeight)) return; // you weren't looking there
   for (let i = 0; i < 3; i++) samples.push({ r: latest, x: p.x, y: p.y, w: 1, ep: epoch, kind: "click" });
@@ -967,14 +1006,7 @@ const faceInd = $("faceInd");
 function loop() {
   if (!running) return;
   const now = performance.now();
-  const eyesNeeded = !airMode() || calibrating || TR.on;
-  if (!paused && airMode() && !calibrating && !TR.on && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    dot.style.display = "block";            // the red dot always shows in air mode (sits on the cursor)
-    airFrame(now);
-  } else if (!eyesNeeded) { /* waiting for the next camera frame */ }
-  else if (!paused && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
-    if (airState) airStatus("");
+  if (!paused && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const res = landmarker.detectForVideo(video, now);
     if (res.faceLandmarks?.length) {
@@ -987,10 +1019,19 @@ function loop() {
       if (blinkRec) blinkRec.push([now, r.blink]);
       const fz = frozen(now);
       if (collecting && !fz) collecting.push(r);
-      handFrame(now);
       if (TR.on && PG.on) poseFrame(r, now);
       if (TR.on) { TR.frames.push({ r, t: now, fz, ok: !PG.on || PG.ok }); while (TR.frames.length && now - TR.frames[0].t > 2500) TR.frames.shift(); }
-      if (model && !calibrating && !TR.on) {
+      if (headMode() && !calibrating && !TR.on) {
+        const p = headFrame(r, now);
+        if (p) {
+          dot.style.left = p.x + "px"; dot.style.top = p.y + "px"; dot.style.display = "block"; dot.style.opacity = "1";
+          dot.classList.remove("frozen");
+          zoomWatch(p, now); dwellFrame(p, now);
+          if (settings.mode === "cursor" && !zoom && now - realMoveAt > 1500 && Math.hypot(p.x - lastMove.x, p.y - lastMove.y) > 2) {
+            G.move(p.x, p.y); lastMove = { x: p.x, y: p.y };
+          }
+        }
+      } else if (model && !calibrating && !TR.on) {
         if (!fz) {
           const [px, py] = predict(r);
           if (!isFinite(px) || !isFinite(py)) { requestAnimationFrame(loop); return; }
@@ -1005,12 +1046,13 @@ function loop() {
         dot.style.left = p.x + "px"; dot.style.top = p.y + "px";
         dot.classList.toggle("frozen", fz);
         if (!dot.classList.contains("found")) dot.style.display = settings.mode === "cursor" && !zoom ? "none" : "block";
+        if (!fz) { zoomWatch(p, now); dwellFrame(p, now); }
         if (settings.mode === "cursor" && !fz && !zoom && now - realMoveAt > 1500 &&
             Math.hypot(p.x - lastMove.x, p.y - lastMove.y) > 2) {
           G.move(p.x, p.y); lastMove = { x: p.x, y: p.y };
         }
       }
-    } else latest = null;
+    } else { latest = null; if (headMode() && !calibrating) dot.style.opacity = "0.35"; }
   }
   if (calibrating) { const ok = now - lastFaceAt < 500; faceInd.className = ok ? "ok" : "bad"; faceInd.textContent = ok ? "Camera sees you" : "Can’t see your face — look at the screen"; }
   requestAnimationFrame(loop);
@@ -1054,7 +1096,11 @@ G.on("hotkey", async k => {
     else { try { await startCamera(); setStatus("Resumed."); } catch { paused = true; G.paused(true); setStatus("Camera didn’t start — close other camera apps and press Ctrl+Alt+P."); } }
     showCam(); return;
   }
-  const CAL = { recalibrate: "full", "cal-full": "full", "cal-eyes": "eyes", "cal-head": "head", "cal-finger": "finger", "cal-check": "check", recentre: "recentre" };
+  if (headMode() && (k === "recentre" || k === "recalibrate" || k === "head-setup" || k === "head-centre")) {
+    if (TR.on) await stopTraining();
+    await headSetup(k === "recalibrate" || k === "head-setup"); return;
+  }
+  const CAL = { recalibrate: "full", "cal-full": "full", "cal-eyes": "eyes", "cal-head": "head", "cal-check": "check", recentre: "recentre" };
   if (CAL[k]) {
     if (calibrating) return;
     if (TR.on) await stopTraining();
@@ -1064,7 +1110,7 @@ G.on("hotkey", async k => {
   if (k === "train") { TR.on ? stopTraining() : startTraining(); return; }
   if (k === "stop-training") { stopTraining(); return; }
   if (k === "train-positions") { TR.on ? stopTraining() : startPoseTraining(); return; }
-  if (k === "toggle-clicking") { settings = await G.setSettings({ fingerClick: !settings.fingerClick }); clickingIndicator(); toast(settings.fingerClick ? "Finger clicking ON" : "Finger clicking PAUSED — Ctrl+Alt+K to turn back on"); return; }
+  if (k === "toggle-clicking") { settings = await G.setSettings({ fingerClick: !settings.fingerClick }); clickingIndicator(); toast(settings.fingerClick ? "Clicking ON — hold the dot still to click" : "Clicking PAUSED — Ctrl+Alt+K to turn back on"); return; }
   if (k === "clear-training") {
     samples = samples.filter(s => s.kind !== "train" && s.kind !== "click");
     Object.assign(TR, { total: 0, cells: null, spark: [], firstErr: null, sel: new Set() });
@@ -1074,10 +1120,9 @@ G.on("hotkey", async k => {
   if (k === "clear-nudges") { corrections = []; saveCal(); toast("Fine‑tune nudges cleared."); return; }
 });
 G.on("settings", s => {
-  const was = airMode(); settings = s; showCam(); clickingIndicator(); if (!settings.zoom) closeZoom();
-  if (was && !airMode()) { airStatus(""); if (model) revealDot(); else toast("Eye tracking needs a calibration: Control panel → Full calibration."); }
-  if (!was && airMode()) { dot.style.opacity = "1"; toast("Air mouse on — move your open hand; pinch thumb + index to click."); }
-  if (was && !airMode()) dot.style.opacity = "1";
+  const was = headMode(); settings = s; showCam(); clickingIndicator();
+  if (was && !headMode()) { if (model) revealDot(); else { dot.style.display = "none"; toast("Eye tracking needs a calibration: Control panel → Full calibration."); } }
+  if (!was && headMode()) { dot.style.display = "block"; if (!settings.head) headSetup(true); else toast("Head pointer on — turn your head to move the dot; hold still to click."); }
 });
 G.on("toast", t => toast(t));
 G.on("save-now", () => { clearTimeout(saveTimer); saveCal(); });
@@ -1092,17 +1137,17 @@ G.on("screen-changed", () => toast("Screen size changed — press Ctrl+Alt+C to 
     setStatus("Loading the eye‑tracking model…");
     await initModel();
     running = true; loop();
-    initHands();
     for (let i = 0; i < 50 && !latest; i++) await wait(100);
-    if (await loadCal()) {
-      if (!airMode()) revealDot(); else dot.style.display = "block"; showCam();
+    const hadCal = await loadCal();
+    if (headMode()) {
+      dot.style.display = "block"; showCam();
       G.state({ calibrating: false, paused, ready: true });
-      setStatus(airMode() ? "Air mouse ready: move your open hand to move the red dot; pinch thumb + index to click."
-                          : "Loaded your calibration. Look at something and raise one finger to click. Moved the camera? Ctrl+Alt+R re‑centres in 5 seconds.");
-    } else if (airMode()) {
-      G.state({ calibrating: false, paused, ready: false });
-      setStatus("Air mouse ready: hold your open hand up in front of the camera and move it. Pinch thumb + index to click.");
-      dot.style.display = "block";
+      if (!settings.head) await headSetup(true);
+      else setStatus("Head pointer ready: turn your head to move the dot; hold still on something to click it. Ctrl+Alt+R re-centres.");
+    } else if (hadCal) {
+      revealDot(); showCam();
+      G.state({ calibrating: false, paused, ready: true });
+      setStatus("Loaded your calibration. Hold the dot still on something to click it. Moved the camera? Ctrl+Alt+R re‑centres in 5 seconds.");
     } else {
       await wait(600);
       await calibrate("full"); showCam();

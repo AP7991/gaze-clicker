@@ -22,10 +22,11 @@ protocol.registerSchemesAsPrivileged([{
 const DATA = () => app.getPath("userData");
 const SETTINGS_FILE = () => path.join(DATA(), "settings.json");
 const CAL_FILE = () => path.join(DATA(), "calibration.json");
-const DEFAULTS = { mode: "dot", zoom: true, snap: true, learn: true, showCam: false, win: 700, fingerClick: true, posePer: 300, input: "air", airSpeed: 1, airSteady: 3 };
+const DEFAULTS = { mode: "dot", zoom: true, snap: true, learn: true, showCam: false, win: 700, fingerClick: true, posePer: 300, input: "head", headRange: 1, headSteady: 3, dwellMs: 900 };
 let settings = { ...DEFAULTS };
 function loadSettings() {
   try { settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE(), "utf8")) }; } catch { settings = { ...DEFAULTS }; }
+  if (settings.input !== "gaze") settings.input = "head";          // the finger air mouse was replaced by the head pointer
 }
 function saveSettings() {
   try { fs.mkdirSync(DATA(), { recursive: true }); fs.writeFileSync(SETTINGS_FILE(), JSON.stringify(settings, null, 2)); } catch {}
@@ -90,15 +91,7 @@ function mouseButton(kind) {
 }
 function wheel(steps) { if (user32) user32.mouse_event(0x0800, 0, 0, (steps * 120) >>> 0, 0); }
 ipcMain.on("move-rel", (_e, d) => moveRelative(d.dx, d.dy));
-// tell the overlay where the cursor is, so the red dot can sit on it (air mouse)
-let lastCur = null;
-setInterval(() => {
-  if (!user32 || settings.input === "gaze" || !win || win.isDestroyed() || !display) return;
-  const pt = {}; user32.GetCursorPos(pt);
-  if (lastCur && lastCur.x === pt.x && lastCur.y === pt.y) return;
-  lastCur = { x: pt.x, y: pt.y };
-  send("cursor", toLocalDip(pt.x, pt.y));
-}, 16);
+
 ipcMain.on("mouse-btn", (_e, kind) => mouseButton(kind));
 ipcMain.on("wheel", (_e, steps) => wheel(steps));
 
@@ -196,7 +189,7 @@ function createOverlay() {
     win.webContents.on("console-message", (e, ...a) => console.log("[overlay]", e.message ?? a[1]));
     win.webContents.on("did-fail-load", (_e, code, desc, url) => console.log("[load-fail]", code, desc, url));
   }
-  win.loadURL("app://gaze/overlay.html");
+  win.loadURL("app://gaze/overlay.html" + (process.env.GAZE_TEST ? "#selftest" : ""));
   win.once("ready-to-show", () => win.showInactive());
   // keep the overlay covering the screen if resolution/scaling changes
   const refit = () => { display = screen.getPrimaryDisplay(); const d = display.bounds; win.setBounds(d); send("screen-changed"); };
@@ -262,6 +255,7 @@ ipcMain.on("move", (_e, p) => moveCursor(p.x, p.y));
 ipcMain.handle("click", async (_e, p) => {
   const q = settings.snap ? await snapPoint(p.x, p.y, p.snap || 0) : { x: p.x, y: p.y };
   clickAt(q.x, q.y);
+  if (process.env.GAZE_DEBUG) console.log("[click]", Math.round(q.x), Math.round(q.y));
   return q;
 });
 ipcMain.handle("capture", async (_e, r) => {
@@ -418,13 +412,13 @@ function buildTray() {
     { label: "Train by clicking targets  (Ctrl+Alt+T)", click: () => send("hotkey", "train") },
     { label: "Train every sitting position", click: () => send("hotkey", "train-positions") },
     { type: "separator" },
-    { label: "Air mouse (hand)", type: "radio", checked: settings.input !== "gaze", click: () => { settings.input = "air"; saveSettings(); buildTray(); send("settings", settings); sendPanel("settings", settings); } },
+    { label: "Head pointer", type: "radio", checked: settings.input !== "gaze", click: () => { settings.input = "head"; saveSettings(); buildTray(); send("settings", settings); sendPanel("settings", settings); } },
     { label: "Eye tracking", type: "radio", checked: settings.input === "gaze", click: () => { settings.input = "gaze"; saveSettings(); buildTray(); send("settings", settings); sendPanel("settings", settings); } },
     { type: "separator" },
-    { label: "Red dot — click with a raised finger", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
+    { label: "Red dot — cursor moves only when clicking", type: "radio", checked: settings.mode === "dot", click: () => setMode("dot") },
     { label: "Mouse cursor follows my eyes", type: "radio", checked: settings.mode === "cursor", click: () => setMode("cursor") },
     { type: "separator" },
-    { label: "Click with a raised finger  (Ctrl+Alt+K)", type: "checkbox", checked: settings.fingerClick !== false, click: () => send("hotkey", "toggle-clicking") },
+    { label: "Hold still to click  (Ctrl+Alt+K)", type: "checkbox", checked: settings.fingerClick !== false, click: () => send("hotkey", "toggle-clicking") },
     { label: "Zoom‑to‑click  (Ctrl+Alt+Z)", type: "checkbox", checked: settings.zoom, click: () => toggle("zoom", "Zoom‑to‑click") },
     { label: "Snap to buttons", type: "checkbox", checked: settings.snap, click: () => toggle("snap", "Snap to buttons") },
     { label: "Keep learning from my mouse clicks", type: "checkbox", checked: settings.learn, click: () => toggle("learn", "Learning from clicks") },

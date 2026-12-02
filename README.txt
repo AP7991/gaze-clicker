@@ -1,5 +1,5 @@
 GAZE CLICKER for Windows
-Look to point. Raise one finger to click. Works everywhere on your computer.
+Point with your head (or eyes). Hold still to click. Works everywhere on your computer.
 
 SET UP (once)
   1. Unzip this folder somewhere permanent, e.g. Documents\Gaze Clicker.
@@ -17,13 +17,19 @@ FIRST RUN: CALIBRATION (about 1.5 minutes)
   Step 4  Look at five dots to measure accuracy.
   Your calibration is saved, so next time it starts tracking straight away.
 
-AIR MOUSE (the default pointer - no calibration)
-  Hold your hand up in front of the webcam, palm towards the screen.
-    Move    move your open hand - the red dot (on the cursor) follows
-    Click   pinch thumb + index together
-  Small, slow hand movements move the dot a pixel at a time; fast movements cross the screen.
-  The dot fades when your hand isn't in view. Speed and Steadiness sliders are in the control panel.
-  Clicking on/off: Ctrl+Alt+K. Switch to eye tracking at the top of the control panel.
+HEAD POINTER (the default pointer)
+  The red dot follows where your nose points - turn your head slightly, like aiming a laser pointer.
+  You don't touch anything. A small head turn covers the whole screen.
+  First run: a 10-second setup - point your nose at the centre dot, then the right-edge dot, then
+  the bottom-edge dot, holding still on each.
+  Re-centre any time (sit comfortably, face the middle of the screen): Ctrl+Alt+R.
+
+CLICKING (hold still)
+  1. Hold the dot still on what you want (a ring fills up, ~1 second).
+  2. That area is shown big, split into 9 squares. Hold still on the square with your target.
+  3. That square is magnified. Hold still exactly on the spot - it clicks there.
+  Move the dot off the picture to cancel. Pause/resume clicking: Ctrl+Alt+K (or the control panel).
+  Control panel sliders: Head turn (how far you turn), Steadiness, Hold to click (how long to hold).
 
 CONTROL PANEL
   Opens when Gaze Clicker starts. Reopen it any time: click the red dot icon by the clock,
@@ -100,14 +106,6 @@ TRAINING EVERY SITTING POSITION
   "Skip this position" moves on; Stop (or Esc) ends it. Every position's progress is saved and it
   carries on where you left off next time. 300 per position x 108 positions is about 10 hours in
   total, so do it across many sessions - accuracy improves the whole way.
-
-CLICKING WITH YOUR FINGER
-  Look at what you want, then raise ONE finger (like pointing up) beside your face where the
-  camera can see it. Lower it again before the next click. A fist or an open hand does nothing.
-  With zoom-to-click on, the first raised finger magnifies, the second one clicks.
-  Pause/resume finger clicking: the big button at the top of the control panel, the tray menu,
-  or Ctrl+Alt+K. A small "Finger clicking paused" label shows while it's off.
-  "Finger click test" in the control panel checks the camera can see your finger.
 
 GAZE AI
   Gaze Clicker also runs a pre-trained gaze AI (MobileOne-S0 trained on the Gaze360 dataset,
