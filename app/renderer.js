@@ -87,7 +87,8 @@ const air = new AirMouse();
 let airLast = 0, airState = "";
 const airMode = () => settings.input !== "gaze";
 function airFrame(now) {
-  if (!hand.ready) { airStatus(hand.lm === null ? "Air mouse: getting hand tracking ready…" : ""); return; }
+  if (!hand.ready) {
+    dot.style.opacity = "0.35"; airStatus(hand.lm === null ? "Air mouse: getting hand tracking ready…" : ""); return; }
   let res; try { res = hand.lm.detectForVideo(video, now); } catch { return; }
   const acts = air.step(res.landmarks || [], now, {
     speed: settings.airSpeed || 1, steady: settings.airSteady || 3, screenW: innerWidth,
@@ -96,12 +97,20 @@ function airFrame(now) {
   let mx = 0, my = 0;
   for (const a of acts) {
     if (a.type === "move") { mx += a.dx; my += a.dy; }
-    else if (a.type === "down" || a.type === "up" || a.type === "right") G.mouseBtn(a.type);
-    else if (a.type === "wheel") G.wheel(a.steps);
+    else if (a.type === "down" || a.type === "up") G.mouseBtn(a.type);
+    else if (a.type === "clicked") ripple(cursorPos.x, cursorPos.y);
   }
   if (mx || my) G.moveRel(mx, my);
-  airStatus(settings.fingerClick === false ? `Air mouse · ${air.state} · clicking paused (Ctrl+Alt+K)` : `Air mouse · ${air.state}`);
+  // red dot on the cursor; faded when your hand isn't in view
+  dot.style.display = "block";
+  dot.style.opacity = air.state === "no hand" ? "0.35" : "1";
+  airStatus(settings.fingerClick === false ? "Clicking paused (Ctrl+Alt+K)" : "");
 }
+let cursorPos = { x: innerWidth / 2, y: innerHeight / 2 };
+G.on("cursor", p => {
+  cursorPos = p;
+  if (airMode() && !calibrating && !TR.on) { dot.style.left = p.x + "px"; dot.style.top = p.y + "px"; }
+});
 function airStatus(text) {
   if (text === airState) return;
   airState = text; const p = $("airPill"); p.textContent = text; p.style.display = text ? "block" : "none";
@@ -961,8 +970,8 @@ function loop() {
   const eyesNeeded = !airMode() || calibrating || TR.on;
   if (!paused && airMode() && !calibrating && !TR.on && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
+    dot.style.display = "block";            // the red dot always shows in air mode (sits on the cursor)
     airFrame(now);
-    dot.style.display = "none";
   } else if (!eyesNeeded) { /* waiting for the next camera frame */ }
   else if (!paused && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     if (airState) airStatus("");
@@ -1067,7 +1076,8 @@ G.on("hotkey", async k => {
 G.on("settings", s => {
   const was = airMode(); settings = s; showCam(); clickingIndicator(); if (!settings.zoom) closeZoom();
   if (was && !airMode()) { airStatus(""); if (model) revealDot(); else toast("Eye tracking needs a calibration: Control panel → Full calibration."); }
-  if (!was && airMode()) { dot.style.display = "none"; toast("Air mouse on — move your open hand; pinch to click."); }
+  if (!was && airMode()) { dot.style.opacity = "1"; toast("Air mouse on — move your open hand; pinch thumb + index to click."); }
+  if (was && !airMode()) dot.style.opacity = "1";
 });
 G.on("toast", t => toast(t));
 G.on("save-now", () => { clearTimeout(saveTimer); saveCal(); });
@@ -1085,13 +1095,14 @@ G.on("screen-changed", () => toast("Screen size changed — press Ctrl+Alt+C to 
     initHands();
     for (let i = 0; i < 50 && !latest; i++) await wait(100);
     if (await loadCal()) {
-      if (!airMode()) revealDot(); showCam();
+      if (!airMode()) revealDot(); else dot.style.display = "block"; showCam();
       G.state({ calibrating: false, paused, ready: true });
-      setStatus(airMode() ? "Air mouse ready: move your open hand; pinch thumb + index to click, thumb + middle to right-click, two fingers to scroll, fist to stop."
+      setStatus(airMode() ? "Air mouse ready: move your open hand to move the red dot; pinch thumb + index to click."
                           : "Loaded your calibration. Look at something and raise one finger to click. Moved the camera? Ctrl+Alt+R re‑centres in 5 seconds.");
     } else if (airMode()) {
       G.state({ calibrating: false, paused, ready: false });
       setStatus("Air mouse ready: hold your open hand up in front of the camera and move it. Pinch thumb + index to click.");
+      dot.style.display = "block";
     } else {
       await wait(600);
       await calibrate("full"); showCam();

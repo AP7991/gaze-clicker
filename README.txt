@@ -17,16 +17,13 @@ FIRST RUN: CALIBRATION (about 1.5 minutes)
   Step 4  Look at five dots to measure accuracy.
   Your calibration is saved, so next time it starts tracking straight away.
 
-AIR MOUSE (the default pointer - most accurate, no calibration)
-  Hold your hand up in front of the webcam, palm towards the screen:
-    Move        open hand - the cursor follows the centre of your palm
-    Click       pinch thumb + index together; keep pinching and move to drag
-    Right-click pinch thumb + middle finger
-    Scroll      two fingers up (index + middle), move your hand up or down
-    Stop        make a fist - the cursor freezes so you can move your hand back (like lifting a mouse)
-  Small, slow hand movements move the cursor a pixel at a time; fast movements cross the screen.
-  Control panel: Speed and Steadiness sliders. Clicking on/off: Ctrl+Alt+K.
-  Switch to eye tracking (or back) at the top of the control panel or in the tray menu.
+AIR MOUSE (the default pointer - no calibration)
+  Hold your hand up in front of the webcam, palm towards the screen.
+    Move    move your open hand - the red dot (on the cursor) follows
+    Click   pinch thumb + index together
+  Small, slow hand movements move the dot a pixel at a time; fast movements cross the screen.
+  The dot fades when your hand isn't in view. Speed and Steadiness sliders are in the control panel.
+  Clicking on/off: Ctrl+Alt+K. Switch to eye tracking at the top of the control panel.
 
 CONTROL PANEL
   Opens when Gaze Clicker starts. Reopen it any time: click the red dot icon by the clock,

@@ -26,7 +26,7 @@ contextBridge.exposeInMainWorld("gaze", {
   setLogin: on => ipcRenderer.invoke("set-login", on),
   getPanelState: () => ipcRenderer.invoke("get-panel-state"),
   on: (channel, cb) => {
-    const ok = ["hotkey", "settings", "toast", "real-click", "real-move", "screen-changed", "save-now", "status", "state"];
+    const ok = ["hotkey", "settings", "toast", "real-click", "real-move", "screen-changed", "save-now", "status", "state", "cursor"];
     if (ok.includes(channel)) ipcRenderer.on(channel, (_e, data) => cb(data));
   }
 });

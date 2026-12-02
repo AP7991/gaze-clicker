@@ -90,6 +90,15 @@ function mouseButton(kind) {
 }
 function wheel(steps) { if (user32) user32.mouse_event(0x0800, 0, 0, (steps * 120) >>> 0, 0); }
 ipcMain.on("move-rel", (_e, d) => moveRelative(d.dx, d.dy));
+// tell the overlay where the cursor is, so the red dot can sit on it (air mouse)
+let lastCur = null;
+setInterval(() => {
+  if (!user32 || settings.input === "gaze" || !win || win.isDestroyed() || !display) return;
+  const pt = {}; user32.GetCursorPos(pt);
+  if (lastCur && lastCur.x === pt.x && lastCur.y === pt.y) return;
+  lastCur = { x: pt.x, y: pt.y };
+  send("cursor", toLocalDip(pt.x, pt.y));
+}, 16);
 ipcMain.on("mouse-btn", (_e, kind) => mouseButton(kind));
 ipcMain.on("wheel", (_e, steps) => wheel(steps));
 
